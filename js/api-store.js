@@ -45,6 +45,8 @@
         nota_kaki: 'Barang yang sudah dibeli tidak dapat ditukar/dikembalikan. Terima kasih telah berbelanja!',
         nota_kertas: '80',
         nota_huruf: '100',
+        nota_tampil_qr: '1',
+        sj_tampil_qr: '1',
         ppn_default: '0',
         riwayat_hari: '0',
         shift_pagi: '07:00',
@@ -87,7 +89,7 @@
       },
       barang: [
         {
-          ID: 'BRG-001', Kode: 'SMN-GRS-50', Nama: 'Semen Gresik PCC 50kg', Kategori: 'Semen & Mortar',
+          ID: 'BRG-001', Kode: 'SMN-GRS-50', Nama: 'Semen Gresik PCC 50kg', Merek: 'Semen Gresik', Tipe: 'PCC 50kg', Kategori: 'Semen & Mortar',
           Satuan: 'Sak', HargaBeli: 58500, HargaJual: 65000, Stok: 240, StokMin: 50,
           Lokasi: 'Gudang A - Rak 01', Barcode: '8991234001012', Diubah: now,
           Konversi: JSON.stringify([{ satuan: 'DO (160 Sak)', isi: 160, harga: 10080000 }, { satuan: 'Kg', isi: 0.02, harga: 1800 }]),
@@ -120,7 +122,7 @@
           Foto: ''
         },
         {
-          ID: 'BRG-005', Kode: 'PPA-WVN-3AW', Nama: 'Pipa PVC Wavin AW 3 Inch (4m)', Kategori: 'Pipa & Fitting',
+          ID: 'BRG-005', Kode: 'PPA-WVN-3AW', Nama: 'Pipa PVC Wavin AW 3 Inch (4m)', Merek: 'Wavin', Tipe: 'AW 3 Inch (4m)', Kategori: 'Pipa & Fitting',
           Satuan: 'Batang', HargaBeli: 112000, HargaJual: 132000, Stok: 8, StokMin: 15,
           Lokasi: 'Gudang B - Palet 01', Barcode: '8991234005088', Diubah: now,
           Konversi: JSON.stringify([{ satuan: 'Ikat (5 Btg)', isi: 5, harga: 645000 }]),
