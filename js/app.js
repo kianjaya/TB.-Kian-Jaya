@@ -708,15 +708,19 @@
     `;
   }
 
-  function viewBarang() {
-    const d = Store.data;
-    const s = d.pengaturan || {};
-    const kategoris = parseJsonList(s.opsi_kategori, []);
-    const lokasis = parseJsonList(s.opsi_lokasi, []);
-    const q = UI.barangQ.toLowerCase().trim();
+  const OPSI_GROUPS = [
+    { key: 'opsi_kategori', label: 'Kategori', col: { sheet: 'barang', field: 'Kategori' } },
+    { key: 'opsi_satuan', label: 'Satuan', col: { sheet: 'barang', field: 'Satuan' } },
+    { key: 'opsi_lokasi', label: 'Lokasi Gudang / Rak', col: { sheet: 'barang', field: 'Lokasi' } },
+    { key: 'opsi_pengeluaran', label: 'Kategori Pengeluaran', col: { sheet: 'pengeluaran', field: 'Kategori' } },
+    { key: 'opsi_alasan_keluar', label: 'Alasan Stok Keluar', col: { sheet: 'stokKeluar', field: 'Alasan' } }
+  ];
 
-    const filtered = (d.barang || []).filter(b => {
-      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
+  // Daftar barang sesuai filter aktif (dipakai tabel, kartu mobile, centang semua & ubah massal)
+  function getFilteredBarang() {
+    const q = String(UI.barangQ || '').toLowerCase().trim();
+    return ((Store.data && Store.data.barang) || []).filter(b => {
+      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
       if (UI.barangKat && b.Kategori !== UI.barangKat) return false;
       if (UI.barangLok && b.Lokasi !== UI.barangLok) return false;
       const st = toNum(b.Stok), mn = toNum(b.StokMin);
@@ -726,8 +730,32 @@
       if (UI.barangStok === 'MENIPIS_HABIS' && st > mn) return false;
       return true;
     });
+  }
 
-    const selectedCount = Object.keys(UI.selectedBarangIds).filter(k => UI.selectedBarangIds[k]).length;
+  // Hanya barang yang tercentang DAN sedang tampil pada filter aktif
+  function getSelectedVisibleIds() {
+    return getFilteredBarang().map(b => b.ID).filter(id => UI.selectedBarangIds[id]);
+  }
+
+  // Bersihkan centang pada barang yang tersembunyi di luar filter aktif
+  function pruneSelectedBarangToFiltered() {
+    const allowed = {};
+    getFilteredBarang().forEach(b => { allowed[b.ID] = true; });
+    Object.keys(UI.selectedBarangIds).forEach(id => {
+      if (!allowed[id]) delete UI.selectedBarangIds[id];
+    });
+  }
+
+  function viewBarang() {
+    const d = Store.data;
+    const s = d.pengaturan || {};
+    const kategoris = parseJsonList(s.opsi_kategori, []);
+    const lokasis = parseJsonList(s.opsi_lokasi, []);
+    const q = UI.barangQ.toLowerCase().trim();
+
+    const filtered = getFilteredBarang();
+    const selectedCount = getSelectedVisibleIds().length;
+    const allChecked = filtered.length > 0 && filtered.every(b => UI.selectedBarangIds[b.ID]);
 
     return `
       <div class="page-header">
@@ -771,7 +799,7 @@
           <table class="data-table">
             <thead>
               <tr>
-                ${isAdmin() ? `<th style="width:36px;"><input type="checkbox" aria-label="Pilih semua" onchange="App.toggleAllBarang(this.checked)"></th>` : ''}
+                ${isAdmin() ? `<th style="width:36px;"><input type="checkbox" aria-label="Pilih semua" ${allChecked ? 'checked' : ''} onchange="App.toggleAllBarang(this.checked)"></th>` : ''}
                 <th>Barang &amp; Kode/Barcode</th>
                 <th>Satuan &amp; Konversi</th>
                 ${isAdmin() ? `<th class="text-right">Harga Beli</th>` : ''}
@@ -801,7 +829,7 @@
                         ${b.Foto ? `<img src="${esc(b.Foto)}" alt="" class="prod-thumb">` : ''}
                         <div>
                           <div class="fw-700">${esc(b.Nama)}</div>
-                          <small class="text-muted" style="font-family:var(--font-mono);">${esc(b.Kode)}${b.Barcode ? ' • ' + esc(b.Barcode) : ''}${b.Lokasi ? ' • ' + esc(b.Lokasi) : ''}</small>
+                          ${(b.Merek || b.Tipe) ? `<div style="font-size:12px;color:var(--text-secondary);">${esc([b.Merek, b.Tipe].filter(Boolean).join(' • '))}</div>` : ''}<small class="text-muted" style="font-family:var(--font-mono);">${esc(b.Kode)}${b.Barcode ? ' • ' + esc(b.Barcode) : ''}${b.Lokasi ? ' • ' + esc(b.Lokasi) : ''}</small>
                         </div>
                       </div>
                     </td>
@@ -836,6 +864,15 @@
 
       <!-- KARTU MOBILE TANPA GESER (Ikon Edit, Salin, Hapus Menyamping Rapi!) -->
       <div class="mobile-only">
+        ${isAdmin() && filtered.length > 0 ? `
+          <label class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+            <span style="display:flex;align-items:center;gap:9px;font-weight:600;font-size:13.5px;">
+              <input type="checkbox" style="width:18px;height:18px;" ${allChecked ? 'checked' : ''} onchange="App.toggleAllBarang(this.checked)">
+              <span>Pilih Semua Hasil Filter (${filtered.length})</span>
+            </span>
+            ${selectedCount > 0 ? `<span class="badge badge-info">${selectedCount} terpilih</span>` : ''}
+          </label>
+        ` : ''}
         ${filtered.length === 0 ? `<div class="card text-center text-muted">Tidak ada barang yang cocok.</div>` : filtered.map(b => {
           const st = toNum(b.Stok), mn = toNum(b.StokMin);
           const beli = toNum(b.HargaBeli), jual = toNum(b.HargaJual);
@@ -854,7 +891,7 @@
                   <div style="min-width:0;">
                     <div class="prod-sku">${esc(b.Kode)}</div>
                     <div class="fw-700" style="font-size:15px;line-height:1.25;">${esc(b.Nama)}</div>
-                    <div class="text-muted" style="font-size:12px;">${esc(b.Kategori)}${b.Lokasi ? ' • ' + esc(b.Lokasi) : ''}</div>
+                    <div class="text-muted" style="font-size:12px;">${esc([b.Merek, b.Tipe, b.Kategori].filter(Boolean).join(' • '))}${b.Lokasi ? ' • ' + esc(b.Lokasi) : ''}</div>
                   </div>
                 </div>
                 ${statusBadge}
@@ -915,7 +952,7 @@
 
     const products = (d.barang || []).filter(b => {
       if (UI.posKat !== 'SEMUA' && b.Kategori !== UI.posKat) return false;
-      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
+      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
       return true;
     });
 
@@ -2227,6 +2264,16 @@
               </div>
               <input type="range" min="50" max="200" step="5" value="${prefs.huruf}" oninput="App.setPrinterPref('huruf', this.value)" style="width:100%;accent-color:var(--primary);">
             </div>
+            <div class="qr-toggle-box">
+              <label class="qr-switch-row">
+                <span><b>Tampilkan QR di Struk</b><div class="text-muted" style="font-size:12px;">QR verifikasi keaslian nota.</div></span>
+                <input type="checkbox" class="switch-input" ${prefs.showQr ? 'checked' : ''} onchange="App.setQrSetting('nota_tampil_qr', this.checked)">
+              </label>
+              <label class="qr-switch-row">
+                <span><b>Tampilkan QR di Surat Jalan</b><div class="text-muted" style="font-size:12px;">QR verifikasi surat jalan 80mm.</div></span>
+                <input type="checkbox" class="switch-input" ${prefs.showQrSj ? 'checked' : ''} onchange="App.setQrSetting('sj_tampil_qr', this.checked)">
+              </label>
+            </div>
             <div id="live-struk-preview" class="thermal-preview-stage" style="margin:12px 0;"></div>
             <div style="display:flex;justify-content:flex-end;">
               <button type="button" class="btn" onclick="App.cetakTesStruk()">🖨 Cetak Tes</button>
@@ -2260,30 +2307,13 @@
           </form>
 
           <div class="card">
-            <div class="card-head"><div><h3>Kelola Pilihan Dropdown</h3><p>Juga dapat ditambah/diedit/dihapus langsung dari modal Tambah/Ubah Barang.</p></div></div>
-            <div class="form-group">
-              <label>Pilih Daftar</label>
-              <select class="input" onchange="App.setSubTab('dropdownKey', this.value)">
-                <option value="opsi_kategori" ${UI.dropdownKey === 'opsi_kategori' ? 'selected' : ''}>Kategori Barang</option>
-                <option value="opsi_satuan" ${UI.dropdownKey === 'opsi_satuan' ? 'selected' : ''}>Satuan Barang</option>
-                <option value="opsi_lokasi" ${UI.dropdownKey === 'opsi_lokasi' ? 'selected' : ''}>Lokasi Rak / Gudang</option>
-                <option value="opsi_pengeluaran" ${UI.dropdownKey === 'opsi_pengeluaran' ? 'selected' : ''}>Kategori Pengeluaran</option>
-                <option value="opsi_alasan_keluar" ${UI.dropdownKey === 'opsi_alasan_keluar' ? 'selected' : ''}>Alasan Stok Keluar</option>
-              </select>
-            </div>
-            <div style="display:flex;gap:8px;margin-bottom:12px;">
-              <input id="inp-opsi-baru" class="input" placeholder="Ketik pilihan baru...">
-              <button type="button" class="btn btn-primary" onclick="App.kelolaOpsi('add')">+ Tambah</button>
-            </div>
-            <div style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
-              ${parseJsonList(s[UI.dropdownKey], []).map(item => `
-                <div class="m-card-row" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
-                  <span class="fw-600">${esc(item)}</span>
-                  <div class="action-row-inline">
-                    <button type="button" class="act-icon-btn" title="Ganti Nama" onclick="App.renameOpsi('${esc(item)}')">${ICONS.edit}</button>
-                    <button type="button" class="act-icon-btn danger" title="Hapus" onclick="App.hapusOpsi('${esc(item)}')">${ICONS.trash}</button>
-                  </div>
-                </div>
+            <div class="card-head"><div><h3>☰ Kelola Pilihan Dropdown</h3><p>Tambah, ganti nama (otomatis memperbarui seluruh barang/catatan terkait), atau hapus opsi dropdown aplikasi.</p></div></div>
+            <div class="opsi-group-list">
+              ${OPSI_GROUPS.map(g => `
+                <button type="button" class="opsi-group-row" onclick="App.openOpsiModal('${g.key}')">
+                  <span class="opsi-group-title">${esc(g.label)}</span>
+                  <span class="opsi-group-meta">${parseJsonList(s[g.key], []).length} opsi &rsaquo;</span>
+                </button>
               `).join('')}
             </div>
           </div>
@@ -2855,7 +2885,7 @@
         <button type="button" class="btn" onclick="App.doReceiptAction('bt', '${esc(tx.No)}')">🔵 Bluetooth</button>
         <button type="button" class="btn" onclick="App.doReceiptAction('rawbt', '${esc(tx.No)}')">🤖 RawBT</button>
         <button type="button" class="btn" onclick="App.openFonnteNotaModal('${esc(tx.No)}', '${esc(waDefault)}')">⚡ WA Fonnte</button>
-        <button type="button" class="btn" onclick="App.cetakSuratJalan('${esc(tx.No)}')">📄 Surat Jalan QR</button>
+        <button type="button" class="btn" onclick="App.cetakSuratJalan('${esc(tx.No)}')">📄 Surat Jalan 80mm</button>
       </div>
     `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`, true);
   }
@@ -2903,9 +2933,11 @@
     const tx = (Store.data.transaksi || []).find(t => String(t.No) === String(noTx));
     const details = (Store.data.detailTransaksi || []).filter(d => String(d.No) === String(noTx));
     const s = Store.data.pengaturan || {};
+    const prefs = Printer.getDevicePrefs(s);
+    const qrLine = prefs.showQr ? ('\n' + Printer.buildVerifyUrl(tx.qrToken || tx.No)) : '';
     const pesan = `*${s.toko_nama || 'TB. Kian Jaya'}*\nNo: *${tx.No}*\nPelanggan: ${tx.Pelanggan}\n`
       + details.map(d => `- ${d.Nama} (${d.Qty} ${d.Satuan} x ${rp(d.HargaSatuan)})`).join('\n')
-      + `\n*TOTAL: ${rp(tx.Total)}* (${tx.Status})\n${Printer.buildVerifyUrl(tx.qrToken || tx.No)}`;
+      + `\n*TOTAL: ${rp(tx.Total)}* (${tx.Status})${qrLine}`;
 
     const res = await Store.callServer('wa.kirim', { tujuan, pesan, refId: noTx });
     if (res && (res.ok || res.success)) {
@@ -2916,17 +2948,128 @@
     }
   }
 
+  function buildSuratJalanData(noTx) {
+    const d = Store.data;
+    const tx = (d.transaksi || []).find(t => String(t.No) === String(noTx));
+    if (!tx) return null;
+    const details = (d.detailTransaksi || []).filter(x => String(x.No) === String(noTx));
+    const plg = (d.pelanggan || []).find(p => p.Nama === tx.Pelanggan);
+    return Printer.mapTransaksiToSuratJalan(tx, details, d.pengaturan, plg);
+  }
+
+  // Surat Jalan layout thermal 80mm (tanpa harga, dengan alamat pelanggan & total item)
   function cetakSuratJalan(noTx) {
+    openSuratJalanModal(noTx);
+  }
+
+  function openSuratJalanModal(noTx) {
+    const data = buildSuratJalanData(noTx);
+    if (!data) { toast('Transaksi tidak ditemukan.', 'danger'); return; }
+    const prefs = Printer.getDevicePrefs(Store.data.pengaturan);
+    const html = Printer.renderPreviewHtml(data, prefs);
+    openModal('Surat Jalan #' + data.NOTA, `
+      <div class="thermal-preview-stage" style="margin-bottom:14px;">${html}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;">
+        <button type="button" class="btn btn-primary" onclick="App.doSuratJalanAction('print', '${esc(noTx)}')">🖨 Cetak (80mm)</button>
+        <button type="button" class="btn btn-success" onclick="App.doSuratJalanAction('wa_png', '${esc(noTx)}')">📲 Bagikan WA PNG</button>
+        <button type="button" class="btn" onclick="App.doSuratJalanAction('png', '${esc(noTx)}')">⬇ Unduh PNG</button>
+        <button type="button" class="btn" onclick="App.doSuratJalanAction('bt', '${esc(noTx)}')">🔵 Bluetooth</button>
+        <button type="button" class="btn" onclick="App.doSuratJalanAction('rawbt', '${esc(noTx)}')">🤖 RawBT</button>
+      </div>
+    `, `<button type="button" class="btn" onclick="App.openReceiptModal('${esc(noTx)}')">Kembali ke Nota</button><button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`, true);
+  }
+
+  async function doSuratJalanAction(mode, noTx) {
+    const data = buildSuratJalanData(noTx);
+    if (!data) return;
+    const prefs = Printer.getDevicePrefs(Store.data.pengaturan);
     const tx = (Store.data.transaksi || []).find(t => String(t.No) === String(noTx));
-    const details = (Store.data.detailTransaksi || []).filter(d => String(d.No) === String(noTx));
-    const s = Store.data.pengaturan || {};
-    if (!tx) return;
-    Printer.printDokumenResmi({
-      tokoNama: s.toko_nama, tokoAlamat: s.toko_alamat, tokoWa: s.toko_wa,
-      judul: 'SURAT JALAN & FAKTUR MATERIAL', nomor: tx.No, tanggal: fmtDateTime(tx.Tanggal),
-      subjek: tx.Pelanggan, keterangan: details.map(d => `${d.Nama} (${d.Qty} ${d.Satuan})`).join(', '),
-      nominal: tx.Total, metode: tx.Metode + ' • ' + tx.Status, qrToken: tx.qrToken || tx.No, oleh: tx.Kasir
+    const plg = (Store.data.pelanggan || []).find(p => tx && p.Nama === tx.Pelanggan);
+    try {
+      if (mode === 'print') Printer.printBrowser(data, prefs);
+      else if (mode === 'png') { await Printer.downloadPng(data, prefs); toast('Gambar surat jalan PNG diunduh.', 'success'); }
+      else if (mode === 'wa_png') { const r = await Printer.shareWhatsAppPng(data, prefs, plg ? plg.WhatsApp : ''); toast(r.message, 'success'); }
+      else if (mode === 'bt') { await Printer.printWebBluetooth(data, { kertas: '80' }); toast('Terkirim ke printer Bluetooth!', 'success'); }
+      else if (mode === 'rawbt') Printer.printRawBt(data, { kertas: '80' });
+    } catch (e) {
+      toast(e.message || 'Gagal memproses surat jalan.', 'danger');
+    }
+  }
+
+  async function setQrSetting(key, checked) {
+    const val = checked ? '1' : '0';
+    Printer.saveDevicePrefs({ [key]: val });
+    if (Store.data && Store.data.pengaturan) Store.data.pengaturan[key] = val;
+    updateLiveStrukPreview();
+    await Store.enqueueOrSend('pengaturan.simpan', { settings: { [key]: val } }, (snap) => {
+      snap.pengaturan[key] = val;
     });
+    toast((key === 'sj_tampil_qr' ? 'QR Surat Jalan ' : 'QR Struk ') + (checked ? 'diaktifkan.' : 'dimatikan.'), 'success');
+  }
+
+  // ===== Kelola Pilihan Dropdown (daftar -> modal Kelola) =====
+  function openOpsiModal(key) {
+    const g = OPSI_GROUPS.find(x => x.key === key);
+    if (!g) return;
+    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    openModal('Kelola ' + g.label, `
+      <div style="display:flex;gap:10px;margin-bottom:8px;">
+        <input id="opsi-new-input" class="input" placeholder="Tambah ${esc(g.label.toLowerCase())} baru..." onkeydown="if(event.key==='Enter'){event.preventDefault();App.opsiTambah('${key}');}">
+        <button type="button" class="btn btn-primary" onclick="App.opsiTambah('${key}')">+ Tambah</button>
+      </div>
+      <div class="opsi-modal-list">
+        ${list.map((item, i) => `
+          <div class="opsi-modal-item">
+            <span style="font-size:14px;">${esc(item)}</span>
+            <div class="action-row-inline">
+              <button type="button" class="opsi-ghost-btn" title="Ganti Nama" onclick="App.opsiRename('${key}', ${i})">${ICONS.edit}</button>
+              <button type="button" class="opsi-ghost-btn danger" title="Hapus" onclick="App.opsiHapus('${key}', ${i})">${ICONS.trash}</button>
+            </div>
+          </div>
+        `).join('') || '<p class="text-center text-muted" style="padding:18px 0;">Belum ada pilihan.</p>'}
+      </div>
+      <p class="text-muted" style="font-size:12.5px;margin:12px 0 0;">Mengubah nama akan ikut memperbarui seluruh data yang memakai pilihan tersebut. Menghapus pilihan tidak menghapus data lama.</p>
+    `, `<button type="button" class="btn btn-primary" onclick="App.closeModal();App.setSubTab('settingsTab','akses')">Selesai</button>`);
+    const inp = $('opsi-new-input');
+    if (inp) inp.focus();
+  }
+
+  async function opsiTambah(key) {
+    const raw = ($('opsi-new-input').value || '').trim();
+    if (!raw) return;
+    const val = capitalizeWords(raw);
+    await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'add', nilai: val }, (snap) => {
+      const list = parseJsonList(snap.pengaturan[key], []);
+      if (list.indexOf(val) === -1) list.push(val);
+      snap.pengaturan[key] = JSON.stringify(list);
+    });
+    openOpsiModal(key);
+  }
+
+  async function opsiRename(key, idx) {
+    const g = OPSI_GROUPS.find(x => x.key === key);
+    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    const old = list[idx];
+    if (old === undefined) return;
+    const raw = prompt('Ganti nama "' + old + '" menjadi:', old);
+    if (!raw || raw.trim() === old) return;
+    const baru = capitalizeWords(raw.trim());
+    await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'rename', nilai: old, nilaiBaru: baru }, (snap) => {
+      snap.pengaturan[key] = JSON.stringify(parseJsonList(snap.pengaturan[key], []).map(x => x === old ? baru : x));
+      if (g && g.col) (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === old) r[g.col.field] = baru; });
+    });
+    toast('Pilihan & data terkait diganti ke "' + baru + '".', 'success');
+    openOpsiModal(key);
+  }
+
+  async function opsiHapus(key, idx) {
+    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    const old = list[idx];
+    if (old === undefined || !confirm('Hapus pilihan "' + old + '"? (Data lama tidak ikut terhapus)')) return;
+    await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'delete', nilai: old }, (snap) => {
+      snap.pengaturan[key] = JSON.stringify(parseJsonList(snap.pengaturan[key], []).filter(x => x !== old));
+    });
+    openOpsiModal(key);
   }
 
   // ========================================================================
@@ -2949,6 +3092,7 @@
     const kategoris = parseJsonList(s.opsi_kategori, []);
     const satuans = parseJsonList(s.opsi_satuan, []);
     const lokasis = parseJsonList(s.opsi_lokasi, []);
+    const mereks = Array.from(new Set((d.barang || []).map(x => String(x.Merek || '').trim()).filter(Boolean)));
 
     const beli = src ? toNum(src.HargaBeli) : 0;
     const jual = src ? toNum(src.HargaJual) : 0;
@@ -2970,6 +3114,11 @@
             </div>
             <input id="brg-kode" class="input" style="font-family:var(--font-mono);" placeholder="SG001" value="${esc(initKode)}" oninput="App.onSkuManualInput()">
           </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group"><label>Merek <small class="text-muted">(Opsional)</small></label><input id="brg-merek" list="list-brg-merek" class="input" placeholder="Contoh: Gresik, Wavin, Dulux" value="${esc(src ? (src.Merek || '') : '')}"><datalist id="list-brg-merek">${mereks.map(m => `<option value="${esc(m)}">`).join('')}</datalist></div>
+          <div class="form-group"><label>Tipe / Varian <small class="text-muted">(Opsional)</small></label><input id="brg-tipe" class="input" placeholder="Contoh: PCC, AW 3 Inch, 25kg" value="${esc(src ? (src.Tipe || '') : '')}"></div>
         </div>
 
         <div class="form-row-3">
@@ -3218,6 +3367,8 @@
       ID: id,
       Nama: nama,
       Kode: kode,
+      Merek: capitalizeWords($('brg-merek').value.trim()),
+      Tipe: $('brg-tipe').value.trim(),
       Kategori: $('brg-kat').value,
       Satuan: $('brg-sat').value,
       Lokasi: $('brg-lok').value,
@@ -3252,12 +3403,13 @@
   }
 
   function openBulkBarangModal() {
-    const ids = Object.keys(UI.selectedBarangIds).filter(k => UI.selectedBarangIds[k]);
+    const ids = getSelectedVisibleIds();
     if (!ids.length) { toast('Centang minimal 1 barang terlebih dahulu.', 'warning'); return; }
     const s = Store.data.pengaturan || {};
     const kategoris = parseJsonList(s.opsi_kategori, []);
     openModal(`Ubah Massal (${ids.length} Barang Terpilih)`, `
       <div class="form-group"><label>Pindahkan ke Kategori</label><select id="blk-kat" class="input"><option value="">-- Tetap --</option>${kategoris.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Set Merek Seragam (Opsional)</label><input id="blk-merek" class="input" placeholder="Kosongkan jika tidak diubah"></div>
       <div class="form-group"><label>Set Harga Jual dari Markup Modal (%)</label><input id="blk-markup" type="number" step="0.1" class="input tnum" placeholder="Misal: 18"></div>
       <div class="form-group"><label>Atau Naikkan/Turunkan Harga Jual Saat Ini (%)</label><input id="blk-naik" type="number" step="0.1" class="input tnum" placeholder="Misal: 5 atau -5"></div>
     `, `
@@ -3267,16 +3419,18 @@
   }
 
   async function submitBulkBarang() {
-    const ids = Object.keys(UI.selectedBarangIds).filter(k => UI.selectedBarangIds[k]);
+    const ids = getSelectedVisibleIds();
     const kat = $('blk-kat').value;
+    const merek = capitalizeWords(($('blk-merek') && $('blk-merek').value || '').trim());
     const markupPersen = $('blk-markup').value;
     const naikPersen = $('blk-naik').value;
     closeModal();
 
-    await Store.enqueueOrSend('barang.bulk', { ids, Kategori: kat, markupPersen, naikPersen }, (snap) => {
+    await Store.enqueueOrSend('barang.bulk', { ids, Kategori: kat, Merek: merek, markupPersen, naikPersen }, (snap) => {
       (snap.barang || []).forEach(b => {
         if (ids.indexOf(b.ID) === -1) return;
         if (kat) b.Kategori = kat;
+        if (merek) b.Merek = merek;
         if (markupPersen !== '') b.HargaJual = Math.round(toNum(b.HargaBeli) * (1 + toNum(markupPersen) / 100));
         else if (naikPersen !== '') b.HargaJual = Math.round(toNum(b.HargaJual) * (1 + toNum(naikPersen) / 100));
       });
@@ -4719,6 +4873,9 @@
   // ========================================================================
   function setFilter(key, val) {
     UI[key] = val;
+    if (key === 'barangQ' || key === 'barangKat' || key === 'barangStok' || key === 'barangLok') {
+      pruneSelectedBarangToFiltered();
+    }
     const activeEl = document.activeElement;
     const activeId = activeEl && activeEl.id;
     const selStart = activeEl && activeEl.selectionStart;
@@ -4748,7 +4905,7 @@
     const bill = getActiveBill();
     const products = (Store.data.barang || []).filter(b => {
       if (UI.posKat !== 'SEMUA' && b.Kategori !== UI.posKat) return false;
-      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
+      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
       return true;
     });
     grid.innerHTML = products.length === 0 ? `<div class="card text-muted">Barang tidak ditemukan.</div>` : products.map(b => renderPosProductCard(b, bill)).join('');
@@ -4778,7 +4935,11 @@
   }
 
   function toggleAllBarang(checked) {
-    (Store.data.barang || []).forEach(b => { UI.selectedBarangIds[b.ID] = checked; });
+    // Bersihkan centang di luar filter aktif & centang/lepas hanya barang hasil filter aktif
+    UI.selectedBarangIds = {};
+    if (checked) {
+      getFilteredBarang().forEach(b => { UI.selectedBarangIds[b.ID] = true; });
+    }
     renderCurrentView();
   }
 
@@ -4794,8 +4955,8 @@
   }
 
   function exportBarangCsv() {
-    const rows = (Store.data.barang || []).map(b => [b.Kode, b.Nama, b.Kategori, b.Satuan, b.HargaBeli, b.HargaJual, b.Stok, b.StokMin, b.Lokasi, b.Barcode]);
-    exportCsv('Katalog-Barang-' + todayStr() + '.csv', ['Kode','Nama','Kategori','Satuan','HargaBeli','HargaJual','Stok','StokMin','Lokasi','Barcode'], rows);
+    const rows = (Store.data.barang || []).map(b => [b.Kode, b.Nama, b.Merek || '', b.Tipe || '', b.Kategori, b.Satuan, b.HargaBeli, b.HargaJual, b.Stok, b.StokMin, b.Lokasi, b.Barcode]);
+    exportCsv('Katalog-Barang-' + todayStr() + '.csv', ['Kode','Nama','Merek','Tipe','Kategori','Satuan','HargaBeli','HargaJual','Stok','StokMin','Lokasi','Barcode'], rows);
   }
 
   function exportRiwayatCsv() {
@@ -4899,7 +5060,9 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=2.5.1').then(reg => {
+        try { reg.update(); } catch (e) {}
+      }).catch(() => {});
     }
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -5074,6 +5237,8 @@
     openReceiptModal, doReceiptAction, openFonnteNotaModal, kirimNotaFonnte, cetakSuratJalan,
     openBarangModal, onBarangNamaInput, onSkuManualInput, regenerateSkuManual,
     quickOpsiModal, hapusFotoBarangModal,
+    openSuratJalanModal, doSuratJalanAction, setQrSetting,
+    openOpsiModal, opsiTambah, opsiRename, opsiHapus,
     addKonversiRow, editKonv, removeKonv, hitungHargaDariMarkup, syncMarkupFromHarga,
     handleFotoBarangFile, submitBarangForm, hapusBarang, toggleSelectBarang, toggleAllBarang,
     openBulkBarangModal, submitBulkBarang, exportBarangCsv, exportRiwayatCsv,

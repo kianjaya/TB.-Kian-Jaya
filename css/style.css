@@ -1032,6 +1032,154 @@ a {
   gap: 6px;
 }
 
+/* Kelola Pilihan Dropdown (Gaya Kartu Daftar & Modal Sesuai Gambar Referensi) */
+.opsi-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.opsi-group-row {
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.opsi-group-row:hover {
+  border-color: var(--primary);
+  background: var(--bg-hover);
+}
+
+.opsi-group-title {
+  font-weight: 700;
+  font-size: 14.5px;
+}
+
+.opsi-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.opsi-modal-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.opsi-modal-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.opsi-ghost-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.opsi-ghost-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.opsi-ghost-btn:hover {
+  background: var(--bg-hover);
+  color: var(--primary);
+}
+
+.opsi-ghost-btn.danger {
+  color: var(--danger);
+}
+
+.opsi-ghost-btn.danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* Sakelar Hidup/Matikan QR di Pengaturan Nota */
+.qr-toggle-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  margin-bottom: 12px;
+}
+
+.qr-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch-input {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--border-color);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.switch-input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+  transition: transform 0.18s ease;
+}
+
+.switch-input:checked {
+  background: var(--primary);
+}
+
+.switch-input:checked::after {
+  transform: translateX(18px);
+}
+
 .mini-tool-group {
   display: inline-flex;
   align-items: center;

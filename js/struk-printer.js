@@ -11,10 +11,20 @@
   function getDevicePrefs(serverSettings) {
     let local = {};
     try { local = JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); } catch (e) {}
+    const s = serverSettings || {};
+    const rawQrNota = s.nota_tampil_qr !== undefined ? s.nota_tampil_qr : (local.nota_tampil_qr !== undefined ? local.nota_tampil_qr : '1');
+    const rawQrSj = s.sj_tampil_qr !== undefined ? s.sj_tampil_qr : (local.sj_tampil_qr !== undefined ? local.sj_tampil_qr : '1');
     return {
-      kertas: String(local.kertas || (serverSettings && serverSettings.nota_kertas) || '80'),
-      huruf: Math.min(200, Math.max(50, Number(local.huruf || (serverSettings && serverSettings.nota_huruf) || 100)))
+      kertas: String(local.kertas || s.nota_kertas || '80'),
+      huruf: Math.min(200, Math.max(50, Number(local.huruf || s.nota_huruf || 100))),
+      showQr: String(rawQrNota) !== '0',
+      showQrSj: String(rawQrSj) !== '0'
     };
+  }
+
+  function fmtQty(n) {
+    const val = Number(n || 0);
+    return isNaN(val) ? '0' : val.toLocaleString('id-ID');
   }
 
   function saveDevicePrefs(prefs) {
@@ -87,17 +97,114 @@
     };
   }
 
+  // Petakan transaksi + detail + pelanggan menjadi Surat Jalan Thermal 80mm (Tanpa Harga!)
+  function mapTransaksiToSuratJalan(tx, details, settings, pelangganObj) {
+    settings = settings || {};
+    const base = mapTransaksiToStruk(tx, details, settings);
+    const items = (details || []).map(d => ({
+      NAMA: d.Nama,
+      QTY: Number(d.Qty || 0),
+      SATUAN: d.Satuan || 'Pcs'
+    }));
+    const totalQty = items.reduce((acc, it) => acc + Number(it.QTY || 0), 0);
+    const alamatPlg = (pelangganObj && String(pelangganObj.Alamat || '').trim())
+      || String(tx.AlamatPelanggan || '').trim()
+      || '-';
+    const waPlg = (pelangganObj && String(pelangganObj.WhatsApp || '').trim())
+      || String(tx.waPelanggan || '').trim()
+      || '';
+
+    return {
+      IS_SURAT_JALAN: true,
+      TOKO_NAMA: base.TOKO_NAMA,
+      TOKO_ALAMAT: base.TOKO_ALAMAT,
+      TOKO_WA: base.TOKO_WA,
+      NOTA: base.NOTA,
+      TANGGAL: base.TANGGAL,
+      JAM: base.JAM,
+      KASIR: base.KASIR,
+      PELANGGAN: base.PELANGGAN,
+      PELANGGAN_ALAMAT: alamatPlg,
+      PELANGGAN_WA: waPlg,
+      ITEM: items,
+      TOTAL_JENIS: items.length,
+      TOTAL_QTY: Number(totalQty.toFixed(4)),
+      STATUS: tx.Status === 'Batal' ? 'VOID / BATAL' : 'SURAT JALAN',
+      CATATAN: base.CATATAN,
+      CATATAN_KAKI: 'Barang telah diterima dalam keadaan baik & cukup.',
+      QR_TOKEN: base.QR_TOKEN,
+      URL_VERIFIKASI: base.URL_VERIFIKASI
+    };
+  }
+
+  function isQrVisible(data, opts) {
+    opts = opts || {};
+    if (data && data.IS_SURAT_JALAN) {
+      return opts.showQrSj !== undefined ? !!opts.showQrSj : (opts.showQr !== false);
+    }
+    return opts.showQr !== false;
+  }
+
   // ------------------------------------------------------------------------
-  // 1. RENDER HTML PRATINJAU STRUK (Untuk Pengaturan & Modal Nota)
+  // 1. RENDER HTML PRATINJAU STRUK & SURAT JALAN 80MM
   // ------------------------------------------------------------------------
   function renderPreviewHtml(data, opts) {
     opts = opts || {};
-    const kertas = String(opts.kertas || '80');
+    const isSj = !!(data && data.IS_SURAT_JALAN);
+    const kertas = isSj ? '80' : String(opts.kertas || '80');
     const huruf = Number(opts.huruf || 100);
     const fontSize = Math.round(12 * (huruf / 100) * 10) / 10;
-    const qrImg = (opts.showQr !== false && data.URL_VERIFIKASI && global.QrHmac)
-      ? `<div style="text-align:center;margin:8px 0 4px;"><img src="${global.QrHmac.qrDataUrl(data.URL_VERIFIKASI, 108)}" alt="QR Verifikasi" style="width:96px;height:96px;image-rendering:pixelated;"><div style="font-size:0.8em;color:#333;">Scan Verifikasi Nota Asli</div></div>`
+    const showQrNow = isQrVisible(data, opts);
+    const qrImg = (showQrNow && data.URL_VERIFIKASI && global.QrHmac)
+      ? `<div style="text-align:center;margin:8px 0 4px;"><img src="${global.QrHmac.qrDataUrl(data.URL_VERIFIKASI, 108)}" alt="QR Verifikasi" style="width:96px;height:96px;image-rendering:pixelated;"><div style="font-size:0.8em;color:#333;">${isSj ? 'Scan Verifikasi Surat Jalan' : 'Scan Verifikasi Nota Asli'}</div></div>`
       : '';
+
+    if (isSj) {
+      const sjItemsHtml = data.ITEM.map((it, idx) => `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:4px;">
+          <span style="font-weight:700;flex:1;">${idx + 1}. ${esc(it.NAMA)}</span>
+          <span style="font-weight:700;white-space:nowrap;">${fmtQty(it.QTY)} ${esc(it.SATUAN)}</span>
+        </div>
+      `).join('');
+
+      return `
+        <div class="thermal-paper" style="font-size:${fontSize}px;">
+          <div style="text-align:center;font-weight:700;font-size:1.15em;">${esc(data.TOKO_NAMA)}</div>
+          <div style="text-align:center;font-size:0.92em;">${esc(data.TOKO_ALAMAT)}</div>
+          <div style="text-align:center;font-size:0.92em;">WA: ${esc(data.TOKO_WA)}</div>
+          <div style="border-top:1px dashed #000;margin:7px 0;"></div>
+          <div style="text-align:center;font-weight:700;letter-spacing:0.06em;margin-bottom:4px;">*** SURAT JALAN ***</div>
+          <div style="display:flex;justify-content:space-between;font-size:0.92em;">
+            <span>No: ${esc(data.NOTA)}</span>
+            <span>${esc(data.TANGGAL)} ${esc(data.JAM)}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:0.92em;">
+            <span>Petugas: ${esc(data.KASIR)}</span>
+            <span>Plg: ${esc(data.PELANGGAN)}</span>
+          </div>
+          <div style="font-size:0.92em;margin-top:2px;">Alamat: <b>${esc(data.PELANGGAN_ALAMAT || '-')}</b></div>
+          ${data.PELANGGAN_WA ? `<div style="font-size:0.9em;">Telp/WA: ${esc(data.PELANGGAN_WA)}</div>` : ''}
+          <div style="border-top:1px dashed #000;margin:7px 0;"></div>
+          ${sjItemsHtml}
+          <div style="border-top:1px dashed #000;margin:7px 0;"></div>
+          <div style="display:flex;justify-content:space-between;font-weight:700;">
+            <span>Total Item</span><span>${fmtNum(data.TOTAL_JENIS)} Macam (${fmtQty(data.TOTAL_QTY)} Qty)</span>
+          </div>
+          ${data.CATATAN ? `<div style="margin-top:5px;font-size:0.9em;">Catatan: ${esc(data.CATATAN)}</div>` : ''}
+          <div style="border-top:1px dashed #000;margin:7px 0;"></div>
+          <div style="display:flex;justify-content:space-between;text-align:center;font-size:0.88em;margin:4px 0 6px;">
+            <div style="width:46%;">Penerima,<div style="height:34px;"></div>(....................)</div>
+            <div style="width:46%;">Pengirim,<div style="height:34px;"></div>(....................)</div>
+          </div>
+          <div style="text-align:center;margin:8px 0 4px;">
+            <span style="background:#000;color:#fff;padding:2px 8px;font-weight:700;font-size:0.92em;">${esc(data.STATUS)}</span>
+          </div>
+          ${qrImg}
+          <div style="border-top:1px dashed #000;margin:7px 0;"></div>
+          <div style="text-align:center;font-size:0.9em;">${esc(data.CATATAN_KAKI)}</div>
+        </div>
+      `;
+    }
 
     const itemsHtml = data.ITEM.map(it => `
       <div style="margin-bottom:4px;">
@@ -177,7 +284,8 @@
 
   function renderMonochromeCanvas(data, opts) {
     opts = opts || {};
-    const kertas = String(opts.kertas || '80');
+    const isSj = !!(data && data.IS_SURAT_JALAN);
+    const kertas = isSj ? '80' : String(opts.kertas || '80');
     const huruf = Math.min(200, Math.max(50, Number(opts.huruf || 100)));
     const widthPx = kertas === '58' ? 384 : 576;
     const pad = kertas === '58' ? 10 : 16;
@@ -201,12 +309,13 @@
       });
     };
 
-    const addLeft = (txt, bold) => {
-      const font = (bold ? '700 ' : '500 ') + baseFont + 'px "Courier New", monospace';
+    const addLeft = (txt, bold, scaleMul) => {
+      const fSize = Math.round(baseFont * (scaleMul || 1));
+      const font = (bold ? '700 ' : '500 ') + fSize + 'px "Courier New", monospace';
       mCtx.font = font;
       wrapTextCanvas(mCtx, txt, innerW).forEach(ln => {
-        cmds.push({ t: 'left', txt: ln, y: y + baseFont, font: font });
-        y += lineH;
+        cmds.push({ t: 'left', txt: ln, y: y + fSize, font: font });
+        y += Math.round(fSize * 1.35);
       });
     };
 
@@ -238,41 +347,63 @@
     addCenter(data.TOKO_ALAMAT, false, 0.9);
     addCenter('WA: ' + data.TOKO_WA, false, 0.9);
     addDash();
-    addLR('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM, false, 0.9);
-    addLR('Kasir: ' + data.KASIR, 'Plg: ' + data.PELANGGAN, false, 0.9);
-    addDash();
 
-    data.ITEM.forEach(it => {
-      addLeft(it.NAMA, true);
-      const subLeft = it.QTY + ' ' + it.SATUAN + ' x ' + fmtNum(it.HARGA) + (it.DISKON > 0 ? ' (-' + fmtNum(it.DISKON) + ')' : '');
-      addLR(subLeft, fmtNum(it.SUB), false, 0.95);
-    });
+    if (isSj) {
+      addCenter('*** SURAT JALAN ***', true, 1.05);
+      addLR('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM, false, 0.9);
+      addLR('Petugas: ' + data.KASIR, 'Plg: ' + data.PELANGGAN, false, 0.9);
+      addLeft('Alamat: ' + (data.PELANGGAN_ALAMAT || '-'), true, 0.9);
+      if (data.PELANGGAN_WA) addLeft('Telp/WA: ' + data.PELANGGAN_WA, false, 0.9);
+      addDash();
 
-    addDash();
-    addLR('Subtotal', fmtNum(data.SUBTOTAL), false);
-    if (data.DISKON > 0) addLR('Diskon', '-' + fmtNum(data.DISKON), false);
-    if (data.PPN > 0) addLR('PPN (' + data.PPN_PERSEN + '%)', fmtNum(data.PPN), false);
-    if (data.ONGKIR > 0) addLR('Ongkir', fmtNum(data.ONGKIR), false);
-    addDash();
-    addLR('TOTAL', fmtRp(data.TOTAL), true, 1.15);
-    addLR('Metode (' + data.METODE + ')', fmtNum(data.DITERIMA), false);
-    if (data.KEMBALI > 0) addLR('Kembali', fmtNum(data.KEMBALI), false);
-    if (data.SISA_PIUTANG > 0) addLR('Sisa Tempo (' + data.JATUH_TEMPO + ')', fmtRp(data.SISA_PIUTANG), true, 0.95);
-    if (data.CATATAN) addLeft('Catatan: ' + data.CATATAN, false);
+      data.ITEM.forEach((it, idx) => {
+        addLR((idx + 1) + '. ' + it.NAMA, fmtQty(it.QTY) + ' ' + it.SATUAN, true, 0.98);
+      });
+
+      addDash();
+      addLR('Total Item', fmtNum(data.TOTAL_JENIS) + ' Macam (' + fmtQty(data.TOTAL_QTY) + ' Qty)', true, 1.0);
+      if (data.CATATAN) addLeft('Catatan: ' + data.CATATAN, false, 0.92);
+      addDash();
+      addLR('   Penerima,', 'Pengirim,   ', false, 0.9);
+      y += Math.round(lineH * 1.8);
+      addLR('(................)', '(................)', false, 0.9);
+    } else {
+      addLR('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM, false, 0.9);
+      addLR('Kasir: ' + data.KASIR, 'Plg: ' + data.PELANGGAN, false, 0.9);
+      addDash();
+
+      data.ITEM.forEach(it => {
+        addLeft(it.NAMA, true);
+        const subLeft = it.QTY + ' ' + it.SATUAN + ' x ' + fmtNum(it.HARGA) + (it.DISKON > 0 ? ' (-' + fmtNum(it.DISKON) + ')' : '');
+        addLR(subLeft, fmtNum(it.SUB), false, 0.95);
+      });
+
+      addDash();
+      addLR('Subtotal', fmtNum(data.SUBTOTAL), false);
+      if (data.DISKON > 0) addLR('Diskon', '-' + fmtNum(data.DISKON), false);
+      if (data.PPN > 0) addLR('PPN (' + data.PPN_PERSEN + '%)', fmtNum(data.PPN), false);
+      if (data.ONGKIR > 0) addLR('Ongkir', fmtNum(data.ONGKIR), false);
+      addDash();
+      addLR('TOTAL', fmtRp(data.TOTAL), true, 1.15);
+      addLR('Metode (' + data.METODE + ')', fmtNum(data.DITERIMA), false);
+      if (data.KEMBALI > 0) addLR('Kembali', fmtNum(data.KEMBALI), false);
+      if (data.SISA_PIUTANG > 0) addLR('Sisa Tempo (' + data.JATUH_TEMPO + ')', fmtRp(data.SISA_PIUTANG), true, 0.95);
+      if (data.CATATAN) addLeft('Catatan: ' + data.CATATAN, false);
+    }
 
     // Status Box
     y += 10;
     cmds.push({ t: 'box', txt: data.STATUS, y: y, h: baseFont + 14 });
     y += baseFont + 24;
 
-    // QR Code Keaslian HMAC
+    // QR Code Keaslian HMAC (Menghormati sakelar hidup/matikan QR!)
     let qrCanvas = null;
-    if (opts.showQr !== false && data.URL_VERIFIKASI && global.QrHmac) {
+    if (isQrVisible(data, opts) && data.URL_VERIFIKASI && global.QrHmac) {
       qrCanvas = document.createElement('canvas');
       global.QrHmac.renderQrToCanvas(qrCanvas, data.URL_VERIFIKASI, kertas === '58' ? 150 : 180);
       cmds.push({ t: 'qr', cv: qrCanvas, y: y });
       y += qrCanvas.height + 6;
-      addCenter('Verifikasi Keaslian QR', false, 0.8);
+      addCenter(isSj ? 'Verifikasi Surat Jalan QR' : 'Verifikasi Keaslian QR', false, 0.8);
     }
 
     // Barcode Nomor Nota
@@ -379,7 +510,8 @@
     const blob = await canvasToBlob(cv);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'Nota-' + (data.NOTA || 'Kasir').replace(/[^A-Za-z0-9_-]/g, '_') + '.png';
+    const prefix = (data && data.IS_SURAT_JALAN) ? 'SuratJalan-' : 'Nota-';
+    a.download = prefix + (data.NOTA || 'Kasir').replace(/[^A-Za-z0-9_-]/g, '_') + '.png';
     document.body.appendChild(a);
     a.click();
     setTimeout(() => {
@@ -389,13 +521,18 @@
     return blob;
   }
 
-  // Rantai Cadangan 3 Lapis Kirim Gambar Nota ke WhatsApp (PRD 5.5)
+  // Rantai Cadangan 3 Lapis Kirim Gambar Nota / Surat Jalan ke WhatsApp (PRD 5.5)
   async function shareWhatsAppPng(data, opts, waPhone) {
     const cv = renderMonochromeCanvas(data, opts);
     const blob = await canvasToBlob(cv);
-    const fileName = 'Nota-' + (data.NOTA || 'Kasir') + '.png';
+    const isSj = !!(data && data.IS_SURAT_JALAN);
+    const fileName = (isSj ? 'SuratJalan-' : 'Nota-') + (data.NOTA || 'Kasir') + '.png';
     const file = new File([blob], fileName, { type: 'image/png' });
-    const teksRingkas = `*${data.TOKO_NAMA}*\nNota: *${data.NOTA}*\nTanggal: ${data.TANGGAL} ${data.JAM}\nPelanggan: ${data.PELANGGAN}\n*Total: ${fmtRp(data.TOTAL)}* (${data.STATUS})\n${data.URL_VERIFIKASI ? 'Verifikasi Nota: ' + data.URL_VERIFIKASI : ''}`;
+    const showQrNow = isQrVisible(data, opts);
+    const qrLine = (showQrNow && data.URL_VERIFIKASI) ? ('\nVerifikasi: ' + data.URL_VERIFIKASI) : '';
+    const teksRingkas = isSj
+      ? `*SURAT JALAN — ${data.TOKO_NAMA}*\nNo: *${data.NOTA}*\nTanggal: ${data.TANGGAL} ${data.JAM}\nPelanggan: ${data.PELANGGAN}\nAlamat: ${data.PELANGGAN_ALAMAT || '-'}\nTotal Item: *${fmtNum(data.TOTAL_JENIS)} Macam (${fmtQty(data.TOTAL_QTY)} Qty)*${qrLine}`
+      : `*${data.TOKO_NAMA}*\nNota: *${data.NOTA}*\nTanggal: ${data.TANGGAL} ${data.JAM}\nPelanggan: ${data.PELANGGAN}\n*Total: ${fmtRp(data.TOTAL)}* (${data.STATUS})${qrLine}`;
 
     const cleanPhone = String(waPhone || '').replace(/[^\d]/g, '').replace(/^0/, '62');
     const waUrl = cleanPhone
@@ -439,7 +576,8 @@
 
   // Konversi baris teks sederhana ke ESC/POS untuk Web Bluetooth & RawBT
   function buildEscPosBytes(data, kertas) {
-    const cols = String(kertas) === '58' ? 32 : 48;
+    const isSj = !!(data && data.IS_SURAT_JALAN);
+    const cols = (!isSj && String(kertas) === '58') ? 32 : 48;
     const enc = new TextEncoder();
     const chunks = [];
     const push = (arr) => chunks.push(new Uint8Array(arr));
@@ -458,25 +596,52 @@
     line('WA: ' + data.TOKO_WA);
     push([0x1B, 0x61, 0x00]); // Left
     line('-'.repeat(cols));
-    line(lr('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM));
-    line(lr('Kasir: ' + data.KASIR, 'Plg: ' + data.PELANGGAN));
-    line('-'.repeat(cols));
-    data.ITEM.forEach(it => {
-      line(it.NAMA.slice(0, cols));
-      line(lr(' ' + it.QTY + ' ' + it.SATUAN + ' x ' + fmtNum(it.HARGA), fmtNum(it.SUB)));
-    });
-    line('-'.repeat(cols));
-    line(lr('Subtotal', fmtNum(data.SUBTOTAL)));
-    if (data.DISKON > 0) line(lr('Diskon', '-' + fmtNum(data.DISKON)));
-    if (data.PPN > 0) line(lr('PPN ' + data.PPN_PERSEN + '%', fmtNum(data.PPN)));
-    if (data.ONGKIR > 0) line(lr('Ongkir', fmtNum(data.ONGKIR)));
-    line('-'.repeat(cols));
-    push([0x1B, 0x45, 0x01]);
-    line(lr('TOTAL', fmtRp(data.TOTAL)));
-    push([0x1B, 0x45, 0x00]);
-    line(lr('Metode (' + data.METODE + ')', fmtNum(data.DITERIMA)));
-    if (data.KEMBALI > 0) line(lr('Kembali', fmtNum(data.KEMBALI)));
-    if (data.SISA_PIUTANG > 0) line(lr('Sisa Tempo', fmtRp(data.SISA_PIUTANG)));
+    if (isSj) {
+      push([0x1B, 0x61, 0x01]);
+      push([0x1B, 0x45, 0x01]);
+      line('*** SURAT JALAN ***');
+      push([0x1B, 0x45, 0x00]);
+      push([0x1B, 0x61, 0x00]);
+      line(lr('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM));
+      line(lr('Petugas: ' + data.KASIR, 'Plg: ' + data.PELANGGAN));
+      line('Alamat: ' + (data.PELANGGAN_ALAMAT || '-'));
+      if (data.PELANGGAN_WA) line('Telp/WA: ' + data.PELANGGAN_WA);
+      line('-'.repeat(cols));
+      data.ITEM.forEach((it, idx) => {
+        const right = fmtQty(it.QTY) + ' ' + it.SATUAN;
+        const left = ((idx + 1) + '. ' + it.NAMA).slice(0, Math.max(10, cols - right.length - 1));
+        line(lr(left, right));
+      });
+      line('-'.repeat(cols));
+      push([0x1B, 0x45, 0x01]);
+      line(lr('Total Item', fmtNum(data.TOTAL_JENIS) + ' Macam (' + fmtQty(data.TOTAL_QTY) + ' Qty)'));
+      push([0x1B, 0x45, 0x00]);
+      if (data.CATATAN) line('Catatan: ' + data.CATATAN);
+      line('-'.repeat(cols));
+      line(lr('  Penerima,', 'Pengirim,  '));
+      line('\n');
+      line(lr('(............)', '(............)'));
+    } else {
+      line(lr('No: ' + data.NOTA, data.TANGGAL + ' ' + data.JAM));
+      line(lr('Kasir: ' + data.KASIR, 'Plg: ' + data.PELANGGAN));
+      line('-'.repeat(cols));
+      data.ITEM.forEach(it => {
+        line(it.NAMA.slice(0, cols));
+        line(lr(' ' + it.QTY + ' ' + it.SATUAN + ' x ' + fmtNum(it.HARGA), fmtNum(it.SUB)));
+      });
+      line('-'.repeat(cols));
+      line(lr('Subtotal', fmtNum(data.SUBTOTAL)));
+      if (data.DISKON > 0) line(lr('Diskon', '-' + fmtNum(data.DISKON)));
+      if (data.PPN > 0) line(lr('PPN ' + data.PPN_PERSEN + '%', fmtNum(data.PPN)));
+      if (data.ONGKIR > 0) line(lr('Ongkir', fmtNum(data.ONGKIR)));
+      line('-'.repeat(cols));
+      push([0x1B, 0x45, 0x01]);
+      line(lr('TOTAL', fmtRp(data.TOTAL)));
+      push([0x1B, 0x45, 0x00]);
+      line(lr('Metode (' + data.METODE + ')', fmtNum(data.DITERIMA)));
+      if (data.KEMBALI > 0) line(lr('Kembali', fmtNum(data.KEMBALI)));
+      if (data.SISA_PIUTANG > 0) line(lr('Sisa Tempo', fmtRp(data.SISA_PIUTANG)));
+    }
     push([0x1B, 0x61, 0x01]);
     line('[' + data.STATUS + ']');
     line(data.CATATAN_KAKI);
@@ -585,6 +750,8 @@
     getDevicePrefs: getDevicePrefs,
     saveDevicePrefs: saveDevicePrefs,
     mapTransaksiToStruk: mapTransaksiToStruk,
+    mapTransaksiToSuratJalan: mapTransaksiToSuratJalan,
+    isQrVisible: isQrVisible,
     renderPreviewHtml: renderPreviewHtml,
     renderMonochromeCanvas: renderMonochromeCanvas,
     printBrowser: printBrowser,
