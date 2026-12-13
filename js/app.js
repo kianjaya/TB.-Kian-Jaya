@@ -1,8 +1,8 @@
 /* ==========================================================================
-   app.js — Pengendali SPA Zero-Latency TB. Kian Jaya (v2.4.0)
-   0ms Client-Side Router • Optimistic UI • Multi-Satuan • Parallel Bills •
-   Clean Desktop Cards vs Mobile Stepper • Kalender Absensi Ringkas •
-   Master Gaji Terisi Otomatis • Riwayat Piutang & Titipan • Edit Pengeluaran
+   app.js — Pengendali SPA Zero-Latency TB. Kian Jaya (v2.6.0)
+   0ms Client-Side Router • Mobile Back-Button Guard • Ubah Massal Super Lengkap •
+   Doc Engine Layout Editor • Kwitansi Thermal 80mm & A5 • Titipan Supplier •
+   CRUD Stok Masuk/Keluar/Opname/Supplier/Jenis Kendaraan
    ========================================================================== */
 (function (global) {
   'use strict';
@@ -47,7 +47,11 @@
 
     migrasiSourceUrl: '',
     migrasiResult: null,
-    deferredInstallPrompt: null
+    deferredInstallPrompt: null,
+    navHistory: ['beranda'],
+    kwitansiFormat: '80mm',
+    tplEditorCode: 'STRUK_UTAMA',
+    activeKwitansiDoc: null
   };
 
   // ------------------------------------------------------------------------
@@ -218,6 +222,26 @@
     return fmtDate(s) + (jam ? ' • ' + jam : '');
   }
 
+  // Normalisasi waktu jam ("1899-12-30T07:00:00" atau Date serial Sheets -> "07:00")
+  function fmtJam(val, fallback) {
+    const fb = fallback !== undefined ? fallback : '07:00';
+    if (val === null || val === undefined || val === '') return fb;
+    const s = String(val).trim();
+    if (!s) return fb;
+    if (/^\d{1,2}:\d{2}$/.test(s)) {
+      const p = s.split(':');
+      return p[0].padStart(2, '0') + ':' + p[1];
+    }
+    const mIso = s.match(/T(\d{2}:\d{2})/);
+    if (mIso) return mIso[1];
+    const mAny = s.match(/(\d{1,2}:\d{2})/);
+    if (mAny) {
+      const p = mAny[1].split(':');
+      return p[0].padStart(2, '0') + ':' + p[1];
+    }
+    return fb;
+  }
+
   function todayStr() {
     const d = new Date();
     const pad = (x) => String(x).padStart(2, '0');
@@ -289,8 +313,19 @@
     setTimeout(() => { item.remove(); }, 3400);
   }
 
+  function armBackGuard(tag) {
+    try {
+      if (global.history && typeof global.history.pushState === 'function') {
+        const h = String(global.location.hash || '');
+        if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
+        global.history.pushState({ tbGuard: true, page: UI.page, tag: tag || 'nav' }, '');
+      }
+    } catch (e) {}
+  }
+
   function openModal(title, bodyHtml, footHtml, large) {
     const root = $('modal-root');
+    const wasHidden = root.hidden;
     root.hidden = false;
     root.innerHTML = `
       <div class="modal-backdrop" id="active-modal-backdrop">
@@ -307,6 +342,9 @@
     $('active-modal-backdrop').addEventListener('click', (e) => {
       if (e.target.id === 'active-modal-backdrop') closeModal();
     });
+    if (wasHidden && Store.session) {
+      armBackGuard('modal');
+    }
   }
 
   function closeModal() {
@@ -364,6 +402,14 @@
         return;
       }
     }
+    if (!opts._fromBack && pageId !== UI.page) {
+      if (!Array.isArray(UI.navHistory) || !UI.navHistory.length) UI.navHistory = [UI.page || 'beranda'];
+      if (UI.navHistory[UI.navHistory.length - 1] !== pageId) {
+        UI.navHistory.push(pageId);
+        if (UI.navHistory.length > 30) UI.navHistory = UI.navHistory.slice(-30);
+      }
+      armBackGuard('page');
+    }
     UI.page = pageId;
     UI.mobileCartOpen = false;
     if (opts.stokFilter !== undefined) UI.barangStok = opts.stokFilter;
@@ -399,8 +445,8 @@
     const hariNama = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
     const blnPendek = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     const tglLabel = `${hariNama[nowDt.getDay()]}, ${nowDt.getDate()} ${blnPendek[nowDt.getMonth()]} ${nowDt.getFullYear()}`;
-    const jamBuka = String(s.shift_pagi || '07:00');
-    const jamTutup = String(s.shift_selesai || '21:00');
+    const jamBuka = fmtJam(s.shift_pagi, '07:00');
+    const jamTutup = fmtJam(s.shift_selesai, '21:00');
     const hm = nowDt.toTimeString().slice(0, 5);
     const sedangBuka = hm >= jamBuka && hm <= jamTutup;
     $('topbar-shift').textContent = `${tglLabel} • ${sedangBuka ? 'Buka Toko' : 'Tutup Toko'} (${jamBuka}–${jamTutup})`;
@@ -485,6 +531,45 @@
       if (isNaN(t)) return false;
       return Math.ceil((t - nowMs) / 86400000) <= batas;
     });
+  }
+
+  // Resolusi cerdas nama kendaraan pada Jadwal Pengingat (tidak pernah menampilkan UUID mentah!)
+  function resolveKendaraanForJadwal(j) {
+    const list = (Store.data && Store.data.kendaraan) || [];
+    const rawId = String((j && j.KendaraanID) || '').trim();
+    const savedNama = String((j && j.NamaKendaraan) || '').trim();
+
+    // 1. Cocok langsung berdasarkan ID
+    let found = list.find(k => String(k.ID) === rawId);
+    if (found) return { Nama: found.Nama, NoPolisi: found.NoPolisi || '-', id: found.ID, matched: true };
+
+    // 2. Cocok berdasarkan NamaKendaraan atau KendaraanID yang berisi nama/nopol
+    if (savedNama) {
+      const bySaved = list.find(k => String(k.Nama || '').toLowerCase() === savedNama.toLowerCase());
+      if (bySaved) return { Nama: bySaved.Nama, NoPolisi: bySaved.NoPolisi || '-', id: bySaved.ID, matched: true };
+      return { Nama: savedNama, NoPolisi: '-', id: rawId, matched: false };
+    }
+
+    const byNameOrPlate = list.find(k =>
+      String(k.Nama || '').toLowerCase() === rawId.toLowerCase() ||
+      String(k.NoPolisi || '').replace(/\s+/g, '').toLowerCase() === rawId.replace(/\s+/g, '').toLowerCase()
+    );
+    if (byNameOrPlate) return { Nama: byNameOrPlate.Nama, NoPolisi: byNameOrPlate.NoPolisi || '-', id: byNameOrPlate.ID, matched: true };
+
+    // 3. Cek apakah judul pengingat menyebut nama kendaraan yang terdaftar
+    const judulLow = String((j && j.Judul) || '').toLowerCase();
+    const byJudul = list.find(k => k.Nama && judulLow.indexOf(String(k.Nama).toLowerCase()) > -1);
+    if (byJudul) return { Nama: byJudul.Nama, NoPolisi: byJudul.NoPolisi || '-', id: byJudul.ID, matched: true };
+
+    // 4. Deteksi UUID / kode ID mentah hasil migrasi agar tidak pernah ditampilkan mentah
+    const looksLikeId = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawId) || /^(KND|PNG|UUID)-/i.test(rawId) || /^[0-9a-f]{16,}$/i.test(rawId);
+    if (!looksLikeId && rawId) {
+      return { Nama: rawId, NoPolisi: '-', id: rawId, matched: false };
+    }
+    if (list.length === 1) {
+      return { Nama: list[0].Nama, NoPolisi: list[0].NoPolisi || '-', id: list[0].ID, matched: false };
+    }
+    return { Nama: 'Armada Belum Terhubung', NoPolisi: isAdmin() ? 'Klik ✎ untuk pilih kendaraan' : '-', id: '', matched: false };
   }
 
   // ------------------------------------------------------------------------
@@ -616,16 +701,22 @@
           ${reminders.length === 0 ? `<p class="text-muted">Belum ada jadwal pengingat pajak atau servis aktif.</p>` : `
             <div style="display:flex;flex-direction:column;gap:10px;">
               ${reminders.map(j => {
-                const k = kndMap[j.KendaraanID] || {};
+                const k = resolveKendaraanForJadwal(j);
                 const days = Math.ceil((Date.parse(String(j.JatuhTempo || '')) - Date.now()) / 86400000);
                 const cls = days <= 7 ? 'badge-danger' : (days <= 30 ? 'badge-warning' : 'badge-info');
                 return `
                   <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                    <div style="min-width:0;">
-                      <div class="fw-600">${esc(k.Nama || j.KendaraanID)} <small class="text-muted">• ${esc(k.NoPolisi || '-')}</small></div>
+                    <div style="min-width:0;flex:1;">
+                      <div class="fw-600">${esc(k.Nama)} <small class="text-muted">• ${esc(k.NoPolisi)}</small></div>
                       <div style="font-size:12.5px;color:var(--text-secondary);">${esc(j.Judul)} — <b>${fmtDate(j.JatuhTempo)}</b></div>
                     </div>
-                    <span class="badge ${cls}">${isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}</span>
+                    <div class="action-row-inline">
+                      <span class="badge ${cls}">${isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}</span>
+                      ${isAdmin() ? `
+                        <button type="button" class="act-icon-btn" title="Ubah / Hubungkan Kendaraan" onclick="App.openPengingatModal('', '${esc(j.ID)}')">${ICONS.edit}</button>
+                        <button type="button" class="act-icon-btn danger" title="Hapus Jadwal Pengingat" onclick="App.hapusPengingat('${esc(j.ID)}')">${ICONS.trash}</button>
+                      ` : ''}
+                    </div>
                   </div>
                 `;
               }).join('')}
@@ -709,12 +800,37 @@
   }
 
   const OPSI_GROUPS = [
-    { key: 'opsi_kategori', label: 'Kategori', col: { sheet: 'barang', field: 'Kategori' } },
-    { key: 'opsi_satuan', label: 'Satuan', col: { sheet: 'barang', field: 'Satuan' } },
+    { key: 'opsi_kategori', label: 'Kategori Barang', col: { sheet: 'barang', field: 'Kategori' } },
+    { key: 'opsi_satuan', label: 'Satuan Barang', col: { sheet: 'barang', field: 'Satuan' } },
+    { key: 'opsi_merek', label: 'Merek Barang', col: { sheet: 'barang', field: 'Merek' } },
+    { key: 'opsi_tipe', label: 'Tipe / Varian Barang', col: { sheet: 'barang', field: 'Tipe' } },
     { key: 'opsi_lokasi', label: 'Lokasi Gudang / Rak', col: { sheet: 'barang', field: 'Lokasi' } },
+    { key: 'opsi_jenis_kendaraan', label: 'Jenis Kendaraan Armada', col: { sheet: 'kendaraan', field: 'Jenis' } },
     { key: 'opsi_pengeluaran', label: 'Kategori Pengeluaran', col: { sheet: 'pengeluaran', field: 'Kategori' } },
     { key: 'opsi_alasan_keluar', label: 'Alasan Stok Keluar', col: { sheet: 'stokKeluar', field: 'Alasan' } }
   ];
+
+  function getOpsiList(key, extraCurrentVal) {
+    const d = Store.data || {};
+    const s = d.pengaturan || {};
+    const raw = s[key];
+    let list = [];
+    if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+      list = parseJsonList(raw, []);
+    } else if (key === 'opsi_merek') {
+      list = Array.from(new Set((d.barang || []).map(x => String(x.Merek || '').trim()).filter(Boolean)));
+    } else if (key === 'opsi_tipe') {
+      list = Array.from(new Set((d.barang || []).map(x => String(x.Tipe || '').trim()).filter(Boolean)));
+    } else if (key === 'opsi_jenis_kendaraan') {
+      const fromKnd = (d.kendaraan || []).map(x => String(x.Jenis || '').trim()).filter(Boolean);
+      list = Array.from(new Set(['Truk Engkel', 'Pick Up', 'Dump Truck', 'Motor Kurir'].concat(fromKnd)));
+    }
+    const cleanExtra = String(extraCurrentVal || '').trim();
+    if (cleanExtra && cleanExtra !== '__CLEAR__' && list.indexOf(cleanExtra) === -1) {
+      list = [cleanExtra].concat(list);
+    }
+    return list;
+  }
 
   // Daftar barang sesuai filter aktif (dipakai tabel, kartu mobile, centang semua & ubah massal)
   function getFilteredBarang() {
@@ -1434,30 +1550,34 @@
     const d = Store.data;
     const totalHutang = (d.hutangSupplier || []).filter(h => h.Status !== 'Lunas').reduce((a, h) => a + toNum(h.Sisa), 0);
     const opPending = (d.stokOpname || []).filter(o => o.Status === 'Menunggu');
+    const titipanSupList = d.titipanSupplier || [];
+    const titipanSupAktif = titipanSupList.filter(t => toNum(t.Sisa) > 0).length;
 
     return `
       <div class="page-header">
         <div>
           <h1>Manajemen Stok &amp; Supplier</h1>
-          <p>Catat barang masuk, stok keluar/rusak, opname fisik, serta hutang &amp; konsinyasi supplier.</p>
+          <p>Catat barang masuk, stok keluar/rusak, opname fisik, barang titipan supplier, serta hutang supplier.</p>
         </div>
         <div class="header-actions">
           <button type="button" class="btn btn-primary" onclick="App.openStokMasukModal()">+ Stok Masuk</button>
           <button type="button" class="btn" onclick="App.openStokKeluarModal()">− Stok Keluar</button>
           <button type="button" class="btn" onclick="App.openOpnameModal()">📋 Opname</button>
+          <button type="button" class="btn" onclick="App.openTitipanSupplierModal()">📦 + Titipan Supplier</button>
         </div>
       </div>
 
       <div class="tab-bar">
         <button type="button" class="tab-btn ${UI.stokTab === 'masuk' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'masuk')">Stok Masuk (${(d.stokMasuk || []).length})</button>
         <button type="button" class="tab-btn ${UI.stokTab === 'keluar' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'keluar')">Stok Keluar (${(d.stokKeluar || []).length})</button>
-        <button type="button" class="tab-btn ${UI.stokTab === 'opname' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'opname')">Opname ${opPending.length ? '(' + opPending.length + ')' : ''}</button>
+        <button type="button" class="tab-btn ${UI.stokTab === 'opname' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'opname')">Opname ${opPending.length ? '(' + opPending.length + ')' : '(' + (d.stokOpname || []).length + ')'}</button>
+        <button type="button" class="tab-btn ${UI.stokTab === 'titipan_supplier' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'titipan_supplier')">Titipan Supplier (${titipanSupAktif || titipanSupList.length})</button>
         ${isAdmin() ? `<button type="button" class="tab-btn ${UI.stokTab === 'supplier' ? 'active' : ''}" onclick="App.setSubTab('stokTab', 'supplier')">Supplier &amp; Hutang (${rp(totalHutang)})</button>` : ''}
       </div>
 
       ${UI.stokTab === 'masuk' ? `
         <div class="table-card desktop-only"><div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Tanggal</th><th>Barang &amp; Satuan</th><th class="text-right">Qty Masuk</th><th class="text-right">Harga Beli</th><th>Supplier</th><th>Status</th><th>Pencatat</th></tr></thead>
+          <thead><tr><th>Tanggal</th><th>Barang &amp; Satuan</th><th class="text-right">Qty Masuk</th><th class="text-right">Harga Beli</th><th>Supplier</th><th>Status</th><th>Pencatat</th><th class="text-right">Aksi</th></tr></thead>
           <tbody>
             ${(d.stokMasuk || []).slice().reverse().map(sm => `
               <tr>
@@ -1468,8 +1588,14 @@
                 <td>${esc(sm.Supplier || '-')}</td>
                 <td>${sm.HutangID ? `<span class="badge badge-warning">Hutang</span>` : '<span class="badge badge-success">Lunas</span>'}</td>
                 <td>${esc(sm.Pencatat)}</td>
+                <td class="text-right">
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Ubah Stok Masuk" onclick="App.openStokMasukModal('${esc(sm.ID)}')">${ICONS.edit}</button>
+                    ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Stok Masuk" onclick="App.hapusStokMasuk('${esc(sm.ID)}')">${ICONS.trash}</button>` : ''}
+                  </div>
+                </td>
               </tr>
-            `).join('') || '<tr><td colspan="7" class="text-center text-muted">Belum ada catatan stok masuk.</td></tr>'}
+            `).join('') || '<tr><td colspan="8" class="text-center text-muted">Belum ada catatan stok masuk.</td></tr>'}
           </tbody>
         </table></div></div>
         <div class="mobile-only">
@@ -1477,6 +1603,13 @@
             <div class="m-card">
               <div class="m-card-row"><b>${esc(sm.Barang)}</b><span class="text-success fw-700 tnum">+${num(sm.Qty)} ${esc(sm.Satuan)}</span></div>
               <div class="m-card-row"><span class="text-muted" style="font-size:12px;">${fmtDateTime(sm.Tanggal)} • ${esc(sm.Supplier || '-')}</span><span class="tnum fw-600">${rp(sm.HargaBeli)}</span></div>
+              <div class="m-card-row" style="padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <span>${sm.HutangID ? `<span class="badge badge-warning">Hutang</span>` : '<span class="badge badge-success">Lunas</span>'}</span>
+                <div class="action-row-inline">
+                  <button type="button" class="act-icon-btn" title="Ubah Stok Masuk" onclick="App.openStokMasukModal('${esc(sm.ID)}')">${ICONS.edit}</button>
+                  ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Stok Masuk" onclick="App.hapusStokMasuk('${esc(sm.ID)}')">${ICONS.trash}</button>` : ''}
+                </div>
+              </div>
             </div>
           `).join('') || '<div class="card text-center text-muted">Belum ada stok masuk.</div>'}
         </div>
@@ -1484,7 +1617,7 @@
 
       ${UI.stokTab === 'keluar' ? `
         <div class="table-card desktop-only"><div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Tanggal</th><th>Barang</th><th class="text-right">Qty Keluar</th><th>Alasan</th><th>Catatan</th><th>Pencatat</th></tr></thead>
+          <thead><tr><th>Tanggal</th><th>Barang</th><th class="text-right">Qty Keluar</th><th>Alasan</th><th>Catatan</th><th>Pencatat</th><th class="text-right">Aksi</th></tr></thead>
           <tbody>
             ${(d.stokKeluar || []).slice().reverse().map(sk => `
               <tr>
@@ -1494,8 +1627,14 @@
                 <td><span class="badge badge-warning">${esc(sk.Alasan)}</span></td>
                 <td>${esc(sk.Catatan || '-')}</td>
                 <td>${esc(sk.Pencatat)}</td>
+                <td class="text-right">
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Ubah Stok Keluar" onclick="App.openStokKeluarModal('${esc(sk.ID)}')">${ICONS.edit}</button>
+                    ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Stok Keluar" onclick="App.hapusStokKeluar('${esc(sk.ID)}')">${ICONS.trash}</button>` : ''}
+                  </div>
+                </td>
               </tr>
-            `).join('') || '<tr><td colspan="6" class="text-center text-muted">Belum ada catatan stok keluar.</td></tr>'}
+            `).join('') || '<tr><td colspan="7" class="text-center text-muted">Belum ada catatan stok keluar.</td></tr>'}
           </tbody>
         </table></div></div>
         <div class="mobile-only">
@@ -1503,6 +1642,13 @@
             <div class="m-card">
               <div class="m-card-row"><b>${esc(sk.Barang)}</b><span class="text-danger fw-700 tnum">-${num(sk.Qty)} ${esc(sk.Satuan)}</span></div>
               <div class="m-card-row"><span class="text-muted" style="font-size:12px;">${fmtDateTime(sk.Tanggal)}</span><span class="badge badge-warning">${esc(sk.Alasan)}</span></div>
+              <div class="m-card-row" style="padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <span class="text-muted" style="font-size:12px;">${esc(sk.Catatan || sk.Pencatat || '-')}</span>
+                <div class="action-row-inline">
+                  <button type="button" class="act-icon-btn" title="Ubah Stok Keluar" onclick="App.openStokKeluarModal('${esc(sk.ID)}')">${ICONS.edit}</button>
+                  ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Stok Keluar" onclick="App.hapusStokKeluar('${esc(sk.ID)}')">${ICONS.trash}</button>` : ''}
+                </div>
+              </div>
             </div>
           `).join('') || '<div class="card text-center text-muted">Belum ada stok keluar.</div>'}
         </div>
@@ -1510,7 +1656,7 @@
 
       ${UI.stokTab === 'opname' ? `
         <div class="table-card desktop-only"><div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Tanggal / Batch</th><th>Barang</th><th class="text-right">Stok Sistem</th><th class="text-right">Stok Fisik</th><th class="text-right">Selisih</th><th>Status</th><th>Pengaju</th></tr></thead>
+          <thead><tr><th>Tanggal / Batch</th><th>Barang</th><th class="text-right">Stok Sistem</th><th class="text-right">Stok Fisik</th><th class="text-right">Selisih</th><th>Status</th><th>Pengaju</th><th class="text-right">Aksi</th></tr></thead>
           <tbody>
             ${(d.stokOpname || []).slice().reverse().map(op => `
               <tr>
@@ -1521,8 +1667,14 @@
                 <td class="text-right fw-700 tnum ${toNum(op.Selisih) < 0 ? 'text-danger' : 'text-success'}">${toNum(op.Selisih) > 0 ? '+' : ''}${num(op.Selisih)}</td>
                 <td><span class="badge ${op.Status === 'Disetujui' ? 'badge-success' : (op.Status === 'Ditolak' ? 'badge-danger' : 'badge-warning')}">${esc(op.Status)}</span></td>
                 <td>${esc(op.Pengaju)}</td>
+                <td class="text-right">
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Ubah Stok Opname" onclick="App.openEditOpnameModal('${esc(op.ID)}')">${ICONS.edit}</button>
+                    ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Catatan Opname" onclick="App.hapusOpname('${esc(op.ID)}')">${ICONS.trash}</button>` : ''}
+                  </div>
+                </td>
               </tr>
-            `).join('') || '<tr><td colspan="7" class="text-center text-muted">Belum ada riwayat stok opname.</td></tr>'}
+            `).join('') || '<tr><td colspan="8" class="text-center text-muted">Belum ada riwayat stok opname.</td></tr>'}
           </tbody>
         </table></div></div>
         <div class="mobile-only">
@@ -1530,8 +1682,83 @@
             <div class="m-card">
               <div class="m-card-row"><b>${esc(op.Barang)}</b><span class="badge ${op.Status === 'Disetujui' ? 'badge-success' : 'badge-warning'}">${esc(op.Status)}</span></div>
               <div class="m-card-row"><span class="text-muted tnum">Sistem: ${num(op.StokSistem)} &rarr; Fisik: <b>${num(op.StokFisik)}</b></span><b class="tnum ${toNum(op.Selisih) < 0 ? 'text-danger' : 'text-success'}">${toNum(op.Selisih) > 0 ? '+' : ''}${num(op.Selisih)}</b></div>
+              <div class="m-card-row" style="padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <span class="text-muted" style="font-size:12px;">${fmtDate(op.Tanggal)} • ${esc(op.Pengaju)}</span>
+                <div class="action-row-inline">
+                  <button type="button" class="act-icon-btn" title="Ubah Stok Opname" onclick="App.openEditOpnameModal('${esc(op.ID)}')">${ICONS.edit}</button>
+                  ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Catatan Opname" onclick="App.hapusOpname('${esc(op.ID)}')">${ICONS.trash}</button>` : ''}
+                </div>
+              </div>
             </div>
           `).join('') || '<div class="card text-center text-muted">Belum ada riwayat opname.</div>'}
+        </div>
+      ` : ''}
+
+      ${UI.stokTab === 'titipan_supplier' ? `
+        <div class="table-card desktop-only"><div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Tanggal</th><th>Supplier</th><th>Barang Titipan</th><th class="text-right">Awal</th><th class="text-right">Terjual</th><th class="text-right">Diretur</th><th class="text-right">Sisa</th><th class="text-right">Harga Modal</th><th>Status</th><th class="text-right">Aksi</th></tr></thead>
+          <tbody>
+            ${titipanSupList.slice().reverse().map(ts => {
+              const parsed = parseTitipanCatatan(ts.Catatan);
+              return `
+                <tr>
+                  <td>${fmtDate(ts.Tanggal)}</td>
+                  <td class="fw-700">${esc(ts.Supplier)}</td>
+                  <td>
+                    <div class="fw-600">${esc(ts.Barang)}</div>
+                    ${parsed.note ? `<small class="text-muted">${esc(parsed.note)}</small>` : ''}
+                  </td>
+                  <td class="text-right tnum">${num(ts.JumlahAwal)} ${esc(ts.Satuan)}</td>
+                  <td class="text-right text-success fw-600 tnum">${num(ts.Terjual)}</td>
+                  <td class="text-right text-warning fw-600 tnum">${num(ts.Diretur)}</td>
+                  <td class="text-right fw-700 text-primary-blue tnum">${num(ts.Sisa)} ${esc(ts.Satuan)}</td>
+                  <td class="text-right tnum">${rp(ts.HargaModal)}</td>
+                  <td><span class="badge ${toNum(ts.Sisa) <= 0 ? 'badge-success' : 'badge-info'}">${esc(ts.Status || (toNum(ts.Sisa) <= 0 ? 'Selesai' : 'Aktif'))}</span></td>
+                  <td class="text-right">
+                    <div class="action-row-inline">
+                      ${toNum(ts.Sisa) > 0 ? `
+                        <button type="button" class="btn btn-primary btn-sm" onclick="App.openAksiTitipanSupplierModal('${esc(ts.ID)}', 'laku')">Laku/Setor</button>
+                        <button type="button" class="btn btn-sm" onclick="App.openAksiTitipanSupplierModal('${esc(ts.ID)}', 'retur')">Retur</button>
+                      ` : ''}
+                      <button type="button" class="btn btn-sm" onclick="App.openRiwayatTitipanSupplierModal('${esc(ts.ID)}')">🕒 (${parsed.riwayat.length})</button>
+                      <button type="button" class="act-icon-btn" title="Ubah Titipan Supplier" onclick="App.openTitipanSupplierModal('${esc(ts.ID)}')">${ICONS.edit}</button>
+                      ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Titipan Supplier" onclick="App.hapusTitipanSupplier('${esc(ts.ID)}')">${ICONS.trash}</button>` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('') || '<tr><td colspan="10" class="text-center text-muted">Belum ada barang titipan supplier. Klik "+ Titipan Supplier" untuk mencatat.</td></tr>'}
+          </tbody>
+        </table></div></div>
+        <div class="mobile-only">
+          ${titipanSupList.slice().reverse().map(ts => {
+            const parsed = parseTitipanCatatan(ts.Catatan);
+            return `
+              <div class="m-card">
+                <div class="m-card-row">
+                  <div><b>${esc(ts.Barang)}</b><div class="text-muted" style="font-size:12px;">Supplier: <b>${esc(ts.Supplier)}</b> • ${fmtDate(ts.Tanggal)}</div></div>
+                  <span class="badge ${toNum(ts.Sisa) <= 0 ? 'badge-success' : 'badge-info'}">Sisa ${num(ts.Sisa)} ${esc(ts.Satuan)}</span>
+                </div>
+                <div class="m-card-row" style="font-size:12.5px;">
+                  <span class="tnum">Awal: <b>${num(ts.JumlahAwal)}</b> • Laku: <b class="text-success">${num(ts.Terjual)}</b> • Retur: <b class="text-warning">${num(ts.Diretur)}</b></span>
+                  <b class="tnum">${rp(ts.HargaModal)}</b>
+                </div>
+                <div class="m-card-row" style="padding-top:6px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">
+                  <div class="action-row-inline">
+                    ${toNum(ts.Sisa) > 0 ? `
+                      <button type="button" class="btn btn-primary btn-sm" onclick="App.openAksiTitipanSupplierModal('${esc(ts.ID)}', 'laku')">Laku/Setor</button>
+                      <button type="button" class="btn btn-sm" onclick="App.openAksiTitipanSupplierModal('${esc(ts.ID)}', 'retur')">Retur</button>
+                    ` : ''}
+                    <button type="button" class="btn btn-sm" onclick="App.openRiwayatTitipanSupplierModal('${esc(ts.ID)}')">🕒 (${parsed.riwayat.length})</button>
+                  </div>
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Ubah" onclick="App.openTitipanSupplierModal('${esc(ts.ID)}')">${ICONS.edit}</button>
+                    ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus" onclick="App.hapusTitipanSupplier('${esc(ts.ID)}')">${ICONS.trash}</button>` : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('') || '<div class="card text-center text-muted">Belum ada barang titipan supplier.</div>'}
         </div>
       ` : ''}
 
@@ -1561,8 +1788,14 @@
             <div style="display:flex;flex-direction:column;gap:8px;">
               ${(d.supplier || []).map(s => `
                 <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;" class="m-card-row">
-                  <div><b>${esc(s.Nama)}</b><div class="text-muted" style="font-size:12px;">${esc(s.Telepon || '-')} • ${esc(s.Alamat || '-')}</div></div>
-                  <button type="button" class="act-icon-btn danger" title="Hapus Supplier" onclick="App.hapusSupplier('${esc(s.ID)}')">${ICONS.trash}</button>
+                  <div style="min-width:0;">
+                    <b>${esc(s.Nama)}</b>
+                    <div class="text-muted" style="font-size:12px;">${esc(s.Telepon || '-')} • ${esc(s.Alamat || '-')}${s.Catatan ? ' • ' + esc(s.Catatan) : ''}</div>
+                  </div>
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Ubah Supplier" onclick="App.openSupplierModal('${esc(s.ID)}')">${ICONS.edit}</button>
+                    <button type="button" class="act-icon-btn danger" title="Hapus Supplier" onclick="App.hapusSupplier('${esc(s.ID)}')">${ICONS.trash}</button>
+                  </div>
                 </div>
               `).join('') || '<p class="text-muted">Belum ada supplier.</p>'}
             </div>
@@ -1851,9 +2084,10 @@
       </div>
 
       <div class="chip-row" style="margin-bottom:10px;">
-        ${['SEMUA', 'Truk Engkel', 'Pick Up', 'Motor Kurir'].map(f => `
-          <button type="button" class="chip ${UI.kendaraanFilter === f ? 'active' : ''}" onclick="App.setFilter('kendaraanFilter', '${f}')">${f === 'SEMUA' ? 'Semua Armada (' + list.length + ')' : f}</button>
+        ${['SEMUA'].concat(getOpsiList('opsi_jenis_kendaraan')).map(f => `
+          <button type="button" class="chip ${UI.kendaraanFilter === f ? 'active' : ''}" onclick="App.setFilter('kendaraanFilter', '${esc(f)}')">${f === 'SEMUA' ? 'Semua Armada (' + list.length + ')' : esc(f)}</button>
         `).join('')}
+        ${isAdmin() ? `<button type="button" class="chip" onclick="App.openOpsiModal('opsi_jenis_kendaraan')" title="Tambah / Edit / Hapus Jenis Kendaraan">⚙ Kelola Jenis</button>` : ''}
       </div>
 
       <div class="filter-bar">
@@ -1954,6 +2188,39 @@
             </div>
           </div>
         ` : ''}
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="card-head">
+          <div>
+            <h3>Daftar Semua Jadwal Pengingat Pajak &amp; Servis Aktif</h3>
+            <p>Termasuk jadwal yang belum terhubung ke kendaraan baru (klik ✎ untuk menghubungkan kendaraan atau mengubah jadwal).</p>
+          </div>
+          ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" onclick="App.openPengingatModal()">+ Jadwal Baru</button>` : ''}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${(d.jadwalPengingat || []).filter(j => j.Status === 'Aktif').map(j => {
+            const k = resolveKendaraanForJadwal(j);
+            const days = Math.ceil((Date.parse(String(j.JatuhTempo || '')) - Date.now()) / 86400000);
+            const cls = days <= 7 ? 'badge-danger' : (days <= 30 ? 'badge-warning' : 'badge-info');
+            return `
+              <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                <div style="min-width:0;flex:1;">
+                  <div class="fw-700">${esc(k.Nama)} <small class="text-muted">• ${esc(k.NoPolisi)}</small> ${!k.matched ? '<span class="badge badge-warning">Perlu Dihubungkan</span>' : ''}</div>
+                  <div style="font-size:12.5px;color:var(--text-secondary);">${esc(j.Jenis || 'Pengingat')} • ${esc(j.Judul)} — <b>${fmtDate(j.JatuhTempo)}</b>${toNum(j.Estimasi) > 0 ? ' • Est. ' + rp(j.Estimasi) : ''}</div>
+                </div>
+                <div class="action-row-inline">
+                  <span class="badge ${cls}">${isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}</span>
+                  ${isAdmin() ? `
+                    <button type="button" class="btn btn-sm" onclick="App.selesaikanPengingat('${esc(j.ID)}')">✓ Selesai</button>
+                    <button type="button" class="act-icon-btn" title="Ubah / Hubungkan Kendaraan" onclick="App.openPengingatModal('', '${esc(j.ID)}')">${ICONS.edit}</button>
+                    <button type="button" class="act-icon-btn danger" title="Hapus Jadwal" onclick="App.hapusPengingat('${esc(j.ID)}')">${ICONS.trash}</button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('') || '<p class="text-muted">Belum ada jadwal pengingat aktif.</p>'}
+        </div>
       </div>
     `;
   }
@@ -2139,7 +2406,7 @@
               const rec = daysMap[day];
               const st = normalizeAbsenStatus(rec);
               const isToday = dateStr === today;
-              const tip = `${emp.Nama} • ${fmtDate(dateStr)}${rec ? ' (' + (rec.Keterangan || 'Hadir') + (rec.JamMasuk ? ' ' + rec.JamMasuk : '') + ')' : ''}`;
+              const tip = `${emp.Nama} • ${fmtDate(dateStr)}${rec ? ' (' + (rec.Keterangan || 'Hadir') + (rec.JamMasuk ? ' ' + fmtJam(rec.JamMasuk, '') : '') + ')' : ''}`;
               cellsHtml += `
                 <button type="button" class="cal-cell ${st} ${isToday ? 'today' : ''} tnum" ${isAdmin() ? `onclick="App.openKoreksiTanggalModal('${esc(emp.Nama)}', '${dateStr}')"` : 'disabled'} title="${esc(tip)}">${day}</button>
               `;
@@ -2275,7 +2542,8 @@
               </label>
             </div>
             <div id="live-struk-preview" class="thermal-preview-stage" style="margin:12px 0;"></div>
-            <div style="display:flex;justify-content:flex-end;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <button type="button" class="btn btn-primary" onclick="App.openTemplateEditorModal('STRUK_UTAMA')">🎨 Edit Layout Struk &amp; Dokumen</button>
               <button type="button" class="btn" onclick="App.cetakTesStruk()">🖨 Cetak Tes</button>
             </div>
           </div>
@@ -2300,19 +2568,19 @@
             `).join('')}
 
             <div class="form-row" style="margin-top:14px;">
-              <div class="form-group"><label>Buka Toko</label><input type="time" name="shift_pagi" class="input" value="${esc(s.shift_pagi || '07:00')}"></div>
-              <div class="form-group"><label>Tutup Toko</label><input type="time" name="shift_selesai" class="input" value="${esc(s.shift_selesai || '21:00')}"></div>
+              <div class="form-group"><label>Buka Toko</label><input type="time" name="shift_pagi" class="input" value="${esc(fmtJam(s.shift_pagi, '07:00'))}"></div>
+              <div class="form-group"><label>Tutup Toko</label><input type="time" name="shift_selesai" class="input" value="${esc(fmtJam(s.shift_selesai, '21:00'))}"></div>
             </div>
             <button type="submit" class="btn btn-primary">💾 Simpan Hak Akses &amp; Jam Toko</button>
           </form>
 
           <div class="card">
-            <div class="card-head"><div><h3>☰ Kelola Pilihan Dropdown</h3><p>Tambah, ganti nama (otomatis memperbarui seluruh barang/catatan terkait), atau hapus opsi dropdown aplikasi.</p></div></div>
+            <div class="card-head"><div><h3>☰ Kelola Pilihan Dropdown</h3><p>Tambah, ganti nama (otomatis memperbarui seluruh barang/armada/catatan terkait), atau hapus opsi dropdown aplikasi.</p></div></div>
             <div class="opsi-group-list">
               ${OPSI_GROUPS.map(g => `
                 <button type="button" class="opsi-group-row" onclick="App.openOpsiModal('${g.key}')">
                   <span class="opsi-group-title">${esc(g.label)}</span>
-                  <span class="opsi-group-meta">${parseJsonList(s[g.key], []).length} opsi &rsaquo;</span>
+                  <span class="opsi-group-meta">${getOpsiList(g.key).length} opsi &rsaquo;</span>
                 </button>
               `).join('')}
             </div>
@@ -2814,7 +3082,7 @@
       Kasir: Store.session.user.Nama,
       Status: (metode === 'Piutang' && bayar < totals.total) ? 'Piutang' : 'Selesai',
       Catatan: payload.Catatan, ClientID: clientId,
-      Shift: (sCfg.shift_pagi || '07:00') + '–' + (sCfg.shift_selesai || '21:00'),
+      Shift: fmtJam(sCfg.shift_pagi, '07:00') + '–' + fmtJam(sCfg.shift_selesai, '21:00'),
       TempoTanggal: payload.TempoTanggal, Ongkir: totals.ongkir,
       PPNPersen: totals.ppnPersen, PPN: totals.ppn, qrToken: noNota + '.LOCALQR'
     };
@@ -3011,7 +3279,7 @@
   function openOpsiModal(key) {
     const g = OPSI_GROUPS.find(x => x.key === key);
     if (!g) return;
-    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    const list = getOpsiList(key);
     openModal('Kelola ' + g.label, `
       <div style="display:flex;gap:10px;margin-bottom:8px;">
         <input id="opsi-new-input" class="input" placeholder="Tambah ${esc(g.label.toLowerCase())} baru..." onkeydown="if(event.key==='Enter'){event.preventDefault();App.opsiTambah('${key}');}">
@@ -3029,7 +3297,7 @@
         `).join('') || '<p class="text-center text-muted" style="padding:18px 0;">Belum ada pilihan.</p>'}
       </div>
       <p class="text-muted" style="font-size:12.5px;margin:12px 0 0;">Mengubah nama akan ikut memperbarui seluruh data yang memakai pilihan tersebut. Menghapus pilihan tidak menghapus data lama.</p>
-    `, `<button type="button" class="btn btn-primary" onclick="App.closeModal();App.setSubTab('settingsTab','akses')">Selesai</button>`);
+    `, `<button type="button" class="btn btn-primary" onclick="App.closeModal();App.renderCurrentView()">Selesai</button>`);
     const inp = $('opsi-new-input');
     if (inp) inp.focus();
   }
@@ -3037,25 +3305,26 @@
   async function opsiTambah(key) {
     const raw = ($('opsi-new-input').value || '').trim();
     if (!raw) return;
-    const val = capitalizeWords(raw);
+    const val = key === 'opsi_tipe' ? raw : capitalizeWords(raw);
+    const baseList = getOpsiList(key);
+    if (baseList.indexOf(val) === -1) baseList.push(val);
     await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'add', nilai: val }, (snap) => {
-      const list = parseJsonList(snap.pengaturan[key], []);
-      if (list.indexOf(val) === -1) list.push(val);
-      snap.pengaturan[key] = JSON.stringify(list);
+      snap.pengaturan[key] = JSON.stringify(baseList);
     });
     openOpsiModal(key);
   }
 
   async function opsiRename(key, idx) {
     const g = OPSI_GROUPS.find(x => x.key === key);
-    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    const list = getOpsiList(key);
     const old = list[idx];
     if (old === undefined) return;
     const raw = prompt('Ganti nama "' + old + '" menjadi:', old);
     if (!raw || raw.trim() === old) return;
-    const baru = capitalizeWords(raw.trim());
+    const baru = key === 'opsi_tipe' ? raw.trim() : capitalizeWords(raw.trim());
+    const nextList = list.map(x => x === old ? baru : x);
     await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'rename', nilai: old, nilaiBaru: baru }, (snap) => {
-      snap.pengaturan[key] = JSON.stringify(parseJsonList(snap.pengaturan[key], []).map(x => x === old ? baru : x));
+      snap.pengaturan[key] = JSON.stringify(nextList);
       if (g && g.col) (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === old) r[g.col.field] = baru; });
     });
     toast('Pilihan & data terkait diganti ke "' + baru + '".', 'success');
@@ -3063,11 +3332,12 @@
   }
 
   async function opsiHapus(key, idx) {
-    const list = parseJsonList((Store.data.pengaturan || {})[key], []);
+    const list = getOpsiList(key);
     const old = list[idx];
     if (old === undefined || !confirm('Hapus pilihan "' + old + '"? (Data lama tidak ikut terhapus)')) return;
+    const nextList = list.filter(x => x !== old);
     await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'delete', nilai: old }, (snap) => {
-      snap.pengaturan[key] = JSON.stringify(parseJsonList(snap.pengaturan[key], []).filter(x => x !== old));
+      snap.pengaturan[key] = JSON.stringify(nextList);
     });
     openOpsiModal(key);
   }
@@ -3089,10 +3359,11 @@
     _tempFotoUrl = (src && !isCopy) ? String(src.Foto || '') : '';
     UI.skuManualEdited = !!(src && !isCopy);
 
-    const kategoris = parseJsonList(s.opsi_kategori, []);
-    const satuans = parseJsonList(s.opsi_satuan, []);
-    const lokasis = parseJsonList(s.opsi_lokasi, []);
-    const mereks = Array.from(new Set((d.barang || []).map(x => String(x.Merek || '').trim()).filter(Boolean)));
+    const kategoris = getOpsiList('opsi_kategori', src && src.Kategori);
+    const satuans = getOpsiList('opsi_satuan', src && src.Satuan);
+    const lokasis = getOpsiList('opsi_lokasi', src && src.Lokasi);
+    const mereks = getOpsiList('opsi_merek', src && src.Merek);
+    const tipes = getOpsiList('opsi_tipe', src && src.Tipe);
 
     const beli = src ? toNum(src.HargaBeli) : 0;
     const jual = src ? toNum(src.HargaJual) : 0;
@@ -3117,8 +3388,28 @@
         </div>
 
         <div class="form-row">
-          <div class="form-group"><label>Merek <small class="text-muted">(Opsional)</small></label><input id="brg-merek" list="list-brg-merek" class="input" placeholder="Contoh: Gresik, Wavin, Dulux" value="${esc(src ? (src.Merek || '') : '')}"><datalist id="list-brg-merek">${mereks.map(m => `<option value="${esc(m)}">`).join('')}</datalist></div>
-          <div class="form-group"><label>Tipe / Varian <small class="text-muted">(Opsional)</small></label><input id="brg-tipe" class="input" placeholder="Contoh: PCC, AW 3 Inch, 25kg" value="${esc(src ? (src.Tipe || '') : '')}"></div>
+          <div class="form-group">
+            <div class="label-with-tools">
+              <label style="margin:0;">Merek <small class="text-muted">(Opsional)</small></label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Merek" onclick="App.quickOpsiModal('opsi_merek', 'brg-merek', 'add', 'optional')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Merek Terpilih" onclick="App.quickOpsiModal('opsi_merek', 'brg-merek', 'rename', 'optional')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Merek Terpilih" onclick="App.quickOpsiModal('opsi_merek', 'brg-merek', 'delete', 'optional')">🗑</button>
+              </div>
+            </div>
+            <select id="brg-merek" class="input"><option value="">- Tanpa Merek -</option>${mereks.map(m => `<option value="${esc(m)}" ${src && src.Merek === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+          </div>
+          <div class="form-group">
+            <div class="label-with-tools">
+              <label style="margin:0;">Tipe / Varian <small class="text-muted">(Opsional)</small></label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Tipe" onclick="App.quickOpsiModal('opsi_tipe', 'brg-tipe', 'add', 'optional')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Tipe Terpilih" onclick="App.quickOpsiModal('opsi_tipe', 'brg-tipe', 'rename', 'optional')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Tipe Terpilih" onclick="App.quickOpsiModal('opsi_tipe', 'brg-tipe', 'delete', 'optional')">🗑</button>
+              </div>
+            </div>
+            <select id="brg-tipe" class="input"><option value="">- Tanpa Tipe -</option>${tipes.map(t => `<option value="${esc(t)}" ${src && src.Tipe === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          </div>
         </div>
 
         <div class="form-row-3">
@@ -3227,53 +3518,79 @@
     UI.skuManualEdited = false;
   }
 
-  // Kelola Kategori, Satuan & Lokasi langsung di dalam Modal Barang (Tambah, Edit, Hapus)
-  async function quickOpsiModal(jenisKey, selectId, mode) {
+  // Kelola Kategori, Satuan, Merek, Tipe, Lokasi & Jenis Kendaraan langsung di Modal (Tambah, Edit, Hapus)
+  async function quickOpsiModal(jenisKey, selectId, mode, selectMode) {
     const sel = $(selectId);
     if (!sel) return;
-    const labelMap = { opsi_kategori: 'Kategori', opsi_satuan: 'Satuan', opsi_lokasi: 'Lokasi Rak/Gudang' };
-    const namaLabel = labelMap[jenisKey] || 'Pilihan';
+    const g = OPSI_GROUPS.find(x => x.key === jenisKey);
+    const labelMap = {
+      opsi_kategori: 'Kategori',
+      opsi_satuan: 'Satuan',
+      opsi_merek: 'Merek',
+      opsi_tipe: 'Tipe / Varian',
+      opsi_lokasi: 'Lokasi Rak/Gudang',
+      opsi_jenis_kendaraan: 'Jenis Kendaraan',
+      opsi_alasan_keluar: 'Alasan Stok Keluar'
+    };
+    const namaLabel = labelMap[jenisKey] || (g && g.label) || 'Pilihan';
     const currentVal = sel.value;
-    let list = parseJsonList((Store.data.pengaturan || {})[jenisKey], []);
+    const effMode = selectMode || (jenisKey === 'opsi_lokasi' ? 'optional' : 'required');
+    let list = getOpsiList(jenisKey);
 
     if (mode === 'add') {
       const baruRaw = prompt('Tambah ' + namaLabel + ' baru:', '');
       if (!baruRaw || !baruRaw.trim()) return;
-      const baru = capitalizeWords(baruRaw.trim());
+      const baru = jenisKey === 'opsi_tipe' ? baruRaw.trim() : capitalizeWords(baruRaw.trim());
       if (list.indexOf(baru) === -1) list.push(baru);
       await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'add', nilai: baru }, (snap) => {
         snap.pengaturan[jenisKey] = JSON.stringify(list);
       });
-      rebuildModalSelectOptions(sel, list, baru, jenisKey === 'opsi_lokasi');
+      rebuildModalSelectOptions(sel, list, baru, effMode, jenisKey);
       toast(namaLabel + ' "' + baru + '" ditambahkan.', 'success');
     } else if (mode === 'rename') {
-      if (!currentVal) { toast('Pilih ' + namaLabel + ' yang ingin diubah terlebih dahulu.', 'warning'); return; }
+      if (!currentVal || currentVal === '__CLEAR__') {
+        toast('Pilih ' + namaLabel + ' pada dropdown terlebih dahulu untuk diubah.', 'warning');
+        return;
+      }
       const gantiRaw = prompt('Ubah nama ' + namaLabel + ' "' + currentVal + '" menjadi:', currentVal);
       if (!gantiRaw || !gantiRaw.trim() || gantiRaw.trim() === currentVal) return;
-      const ganti = capitalizeWords(gantiRaw.trim());
+      const ganti = jenisKey === 'opsi_tipe' ? gantiRaw.trim() : capitalizeWords(gantiRaw.trim());
       list = list.map(x => x === currentVal ? ganti : x);
       await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'rename', nilai: currentVal, nilaiBaru: ganti }, (snap) => {
         snap.pengaturan[jenisKey] = JSON.stringify(list);
-        const colMap = { opsi_kategori: 'Kategori', opsi_satuan: 'Satuan', opsi_lokasi: 'Lokasi' };
-        const col = colMap[jenisKey];
-        if (col) (snap.barang || []).forEach(b => { if (b[col] === currentVal) b[col] = ganti; });
+        if (g && g.col) {
+          (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === currentVal) r[g.col.field] = ganti; });
+        }
       });
-      rebuildModalSelectOptions(sel, list, ganti, jenisKey === 'opsi_lokasi');
+      rebuildModalSelectOptions(sel, list, ganti, effMode, jenisKey);
+      if ($('blk-items-list')) refreshBulkNamePreview();
       toast(namaLabel + ' diubah ke "' + ganti + '".', 'success');
     } else if (mode === 'delete') {
-      if (!currentVal) { toast('Pilih ' + namaLabel + ' yang ingin dihapus.', 'warning'); return; }
+      if (!currentVal || currentVal === '__CLEAR__') {
+        toast('Pilih ' + namaLabel + ' pada dropdown yang ingin dihapus.', 'warning');
+        return;
+      }
       if (!confirm('Hapus ' + namaLabel + ' "' + currentVal + '" dari daftar pilihan?')) return;
       list = list.filter(x => x !== currentVal);
       await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'delete', nilai: currentVal }, (snap) => {
         snap.pengaturan[jenisKey] = JSON.stringify(list);
       });
-      rebuildModalSelectOptions(sel, list, list[0] || '', jenisKey === 'opsi_lokasi');
+      const fallbackVal = (effMode === 'bulk' || effMode === 'optional') ? '' : (list[0] || '');
+      rebuildModalSelectOptions(sel, list, fallbackVal, effMode, jenisKey);
       toast(namaLabel + ' "' + currentVal + '" dihapus.', 'info');
     }
   }
 
-  function rebuildModalSelectOptions(sel, list, selectedVal, allowEmpty) {
-    const prefix = allowEmpty ? '<option value="">- Tanpa Lokasi -</option>' : '';
+  function rebuildModalSelectOptions(sel, list, selectedVal, selectMode, jenisKey) {
+    let prefix = '';
+    if (selectMode === 'bulk' || selectMode === 'bulk_clear') {
+      prefix = '<option value="">-- Tetap (Tidak Diubah) --</option>';
+      if (selectMode === 'bulk_clear' || jenisKey === 'opsi_lokasi' || jenisKey === 'opsi_merek' || jenisKey === 'opsi_tipe') {
+        prefix += `<option value="__CLEAR__" ${selectedVal === '__CLEAR__' ? 'selected' : ''}>✕ Kosongkan Nilai</option>`;
+      }
+    } else if (selectMode === 'optional' || selectMode === true) {
+      prefix = '<option value="">- Tanpa Pilihan -</option>';
+    }
     sel.innerHTML = prefix + list.map(x => `<option value="${esc(x)}" ${x === selectedVal ? 'selected' : ''}>${esc(x)}</option>`).join('');
   }
 
@@ -3402,41 +3719,328 @@
     renderCurrentView();
   }
 
+  let _bulkFotoUrl = '';
+  let _bulkHapusFoto = false;
+
+  function escapeRegExpLocal(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function computeBulkNewName(oldName, cari, ganti, gantiPenuh) {
+    const src = String(oldName || '');
+    const c = String(cari || '').trim();
+    const g = String(ganti || '').trim();
+    if (c !== '') {
+      const rx = new RegExp(escapeRegExpLocal(c), 'gi');
+      const next = capitalizeWords(src.replace(rx, g).replace(/\s{2,}/g, ' ').trim());
+      return next || src;
+    }
+    if (gantiPenuh && g !== '') {
+      return capitalizeWords(g);
+    }
+    return src;
+  }
+
+  function renderBulkItemsPreviewHtml() {
+    const ids = getSelectedVisibleIds();
+    const cari = $('blk-cari-nama') ? $('blk-cari-nama').value : '';
+    const ganti = $('blk-ganti-nama') ? $('blk-ganti-nama').value : '';
+    const penuh = $('blk-nama-penuh') ? $('blk-nama-penuh').checked : false;
+    const items = (Store.data.barang || []).filter(b => ids.indexOf(b.ID) > -1);
+    if (!items.length) {
+      return '<div class="text-center text-muted" style="padding:12px;">Tidak ada barang terpilih.</div>';
+    }
+    return items.map(b => {
+      const newNama = computeBulkNewName(b.Nama, cari, ganti, penuh);
+      const changed = newNama !== b.Nama;
+      return `
+        <div class="bulk-item-row">
+          <div style="min-width:0;flex:1;">
+            <div>
+              <small class="text-muted" style="font-family:var(--font-mono);">${esc(b.Kode)}</small> •
+              ${changed
+                ? `<span style="text-decoration:line-through;opacity:0.65;">${esc(b.Nama)}</span> <span class="bulk-rename-arrow">&rarr; ${esc(newNama)}</span>`
+                : `<b>${esc(b.Nama)}</b>`}
+            </div>
+            <div class="text-muted" style="font-size:11.5px;">
+              ${esc([b.Kategori, b.Merek, b.Tipe, b.Satuan, b.Lokasi].filter(Boolean).join(' • '))} • <b class="tnum">${rp(b.HargaJual)}</b>
+            </div>
+          </div>
+          <button type="button" class="mini-tool-btn danger" title="Keluarkan dari daftar ubah massal" onclick="App.removeBarangFromBulk('${esc(b.ID)}')">✕</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function refreshBulkNamePreview() {
+    const listBox = $('blk-items-list');
+    if (listBox) listBox.innerHTML = renderBulkItemsPreviewHtml();
+    const badge = $('blk-count-badge');
+    if (badge) badge.textContent = getSelectedVisibleIds().length + ' Barang';
+  }
+
+  function removeBarangFromBulk(id) {
+    delete UI.selectedBarangIds[id];
+    const ids = getSelectedVisibleIds();
+    if (!ids.length) {
+      closeModal();
+      renderCurrentView();
+      toast('Semua barang dikeluarkan dari ubah massal.', 'info');
+      return;
+    }
+    refreshBulkNamePreview();
+    renderCurrentView();
+  }
+
+  function handleBulkFotoFile(ev) {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = async () => {
+        const cv = document.createElement('canvas');
+        const maxSide = 520;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        cv.width = Math.round(img.width * scale);
+        cv.height = Math.round(img.height * scale);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        const compressed = cv.toDataURL('image/jpeg', 0.8);
+        _bulkFotoUrl = compressed;
+        _bulkHapusFoto = false;
+        if ($('blk-foto-preview')) {
+          $('blk-foto-preview').innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><img src="${compressed}" alt="Foto Massal" style="height:60px;border-radius:8px;border:1px solid var(--border-color);"><span class="badge badge-success">Foto baru siap diterapkan</span><button type="button" class="btn btn-sm" onclick="App.resetBulkFoto()">↺ Batal</button></div>`;
+        }
+        if (!Store.isDemoMode && Store.isOnline) {
+          const up = await Store.callServer('barang.foto', { base64: compressed });
+          if (up && up.data && up.data.url) _bulkFotoUrl = up.data.url;
+        }
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function setBulkHapusFoto() {
+    _bulkFotoUrl = '';
+    _bulkHapusFoto = true;
+    if ($('blk-foto-kamera')) $('blk-foto-kamera').value = '';
+    if ($('blk-foto-galeri')) $('blk-foto-galeri').value = '';
+    if ($('blk-foto-preview')) {
+      $('blk-foto-preview').innerHTML = `<div style="display:flex;align-items:center;gap:8px;"><span class="badge badge-danger">🗑 Foto pada seluruh barang terpilih akan dihapus</span><button type="button" class="btn btn-sm" onclick="App.resetBulkFoto()">↺ Batal</button></div>`;
+    }
+  }
+
+  function resetBulkFoto() {
+    _bulkFotoUrl = '';
+    _bulkHapusFoto = false;
+    if ($('blk-foto-kamera')) $('blk-foto-kamera').value = '';
+    if ($('blk-foto-galeri')) $('blk-foto-galeri').value = '';
+    if ($('blk-foto-preview')) {
+      $('blk-foto-preview').innerHTML = `<small class="text-muted">Foto tetap (tidak diubah).</small>`;
+    }
+  }
+
   function openBulkBarangModal() {
     const ids = getSelectedVisibleIds();
     if (!ids.length) { toast('Centang minimal 1 barang terlebih dahulu.', 'warning'); return; }
-    const s = Store.data.pengaturan || {};
-    const kategoris = parseJsonList(s.opsi_kategori, []);
-    openModal(`Ubah Massal (${ids.length} Barang Terpilih)`, `
-      <div class="form-group"><label>Pindahkan ke Kategori</label><select id="blk-kat" class="input"><option value="">-- Tetap --</option>${kategoris.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
-      <div class="form-group"><label>Set Merek Seragam (Opsional)</label><input id="blk-merek" class="input" placeholder="Kosongkan jika tidak diubah"></div>
-      <div class="form-group"><label>Set Harga Jual dari Markup Modal (%)</label><input id="blk-markup" type="number" step="0.1" class="input tnum" placeholder="Misal: 18"></div>
-      <div class="form-group"><label>Atau Naikkan/Turunkan Harga Jual Saat Ini (%)</label><input id="blk-naik" type="number" step="0.1" class="input tnum" placeholder="Misal: 5 atau -5"></div>
+    _bulkFotoUrl = '';
+    _bulkHapusFoto = false;
+
+    const kategoris = getOpsiList('opsi_kategori');
+    const satuans = getOpsiList('opsi_satuan');
+    const mereks = getOpsiList('opsi_merek');
+    const tipes = getOpsiList('opsi_tipe');
+    const lokasis = getOpsiList('opsi_lokasi');
+
+    openModal(`Ubah Massal Barang Terpilih`, `
+      <!-- 1. Daftar Barang yang Sedang Diubah -->
+      <div class="bulk-section-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
+          <b>📦 Barang yang Sedang Diubah</b>
+          <span class="badge badge-info" id="blk-count-badge">${ids.length} Barang</span>
+        </div>
+        <div id="blk-items-list" class="bulk-items-preview"></div>
+      </div>
+
+      <!-- 2. Ubah Nama Barang Massal (Cari & Ganti Teks Lama -> Baru) -->
+      <div class="bulk-section-card">
+        <div style="font-weight:700;margin-bottom:8px;">✏️ Ubah Nama Barang Sebelumnya (Cari &amp; Ganti Nama)</div>
+        <div class="form-row">
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Nama / Kata Lama yang Akan Diubah</label>
+            <input id="blk-cari-nama" class="input" placeholder="Misal: Trilliun Basics" oninput="App.refreshBulkNamePreview()">
+          </div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Nama / Kata Baru Pengganti</label>
+            <input id="blk-ganti-nama" class="input" placeholder="Misal: Rucika Standard" oninput="App.refreshBulkNamePreview()">
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
+          <input type="checkbox" id="blk-nama-penuh" onchange="App.refreshBulkNamePreview()">
+          <span>Ganti seluruh nama barang menjadi Nama Baru (tanpa mencocokkan kata lama)</span>
+        </label>
+      </div>
+
+      <!-- 3. Kategori, Satuan, Merek, Tipe & Lokasi Rak (+ / ✎ / 🗑 Langsung!) -->
+      <div class="bulk-section-card">
+        <div style="font-weight:700;margin-bottom:8px;">🏷️ Kategori, Satuan, Merek, Tipe &amp; Lokasi Rak (Bisa Tambah +, Edit ✎, Hapus 🗑)</div>
+        <div class="form-row-3">
+          <div class="form-group">
+            <div class="label-with-tools">
+              <label style="margin:0;">Kategori</label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Kategori" onclick="App.quickOpsiModal('opsi_kategori', 'blk-kat', 'add', 'bulk')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Kategori" onclick="App.quickOpsiModal('opsi_kategori', 'blk-kat', 'rename', 'bulk')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Kategori" onclick="App.quickOpsiModal('opsi_kategori', 'blk-kat', 'delete', 'bulk')">🗑</button>
+              </div>
+            </div>
+            <select id="blk-kat" class="input"><option value="">-- Tetap (Tidak Diubah) --</option>${kategoris.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select>
+          </div>
+
+          <div class="form-group">
+            <div class="label-with-tools">
+              <label style="margin:0;">Satuan Dasar</label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Satuan" onclick="App.quickOpsiModal('opsi_satuan', 'blk-sat', 'add', 'bulk')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Satuan" onclick="App.quickOpsiModal('opsi_satuan', 'blk-sat', 'rename', 'bulk')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Satuan" onclick="App.quickOpsiModal('opsi_satuan', 'blk-sat', 'delete', 'bulk')">🗑</button>
+              </div>
+            </div>
+            <select id="blk-sat" class="input"><option value="">-- Tetap (Tidak Diubah) --</option>${satuans.map(st => `<option value="${esc(st)}">${esc(st)}</option>`).join('')}</select>
+          </div>
+
+          <div class="form-group">
+            <div class="label-with-tools">
+              <label style="margin:0;">Lokasi Rak / Gudang</label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Lokasi Rak" onclick="App.quickOpsiModal('opsi_lokasi', 'blk-lok', 'add', 'bulk_clear')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Lokasi Rak" onclick="App.quickOpsiModal('opsi_lokasi', 'blk-lok', 'rename', 'bulk_clear')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Lokasi Rak" onclick="App.quickOpsiModal('opsi_lokasi', 'blk-lok', 'delete', 'bulk_clear')">🗑</button>
+              </div>
+            </div>
+            <select id="blk-lok" class="input"><option value="">-- Tetap (Tidak Diubah) --</option><option value="__CLEAR__">✕ Kosongkan Nilai</option>${lokasis.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}</select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group" style="margin-bottom:0;">
+            <div class="label-with-tools">
+              <label style="margin:0;">Merek</label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Merek" onclick="App.quickOpsiModal('opsi_merek', 'blk-merek', 'add', 'bulk_clear')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Merek" onclick="App.quickOpsiModal('opsi_merek', 'blk-merek', 'rename', 'bulk_clear')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Merek" onclick="App.quickOpsiModal('opsi_merek', 'blk-merek', 'delete', 'bulk_clear')">🗑</button>
+              </div>
+            </div>
+            <select id="blk-merek" class="input"><option value="">-- Tetap (Tidak Diubah) --</option><option value="__CLEAR__">✕ Kosongkan Nilai</option>${mereks.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <div class="label-with-tools">
+              <label style="margin:0;">Tipe / Varian</label>
+              <div class="mini-tool-group">
+                <button type="button" class="mini-tool-btn" title="Tambah Tipe" onclick="App.quickOpsiModal('opsi_tipe', 'blk-tipe', 'add', 'bulk_clear')">+</button>
+                <button type="button" class="mini-tool-btn" title="Edit Tipe" onclick="App.quickOpsiModal('opsi_tipe', 'blk-tipe', 'rename', 'bulk_clear')">✎</button>
+                <button type="button" class="mini-tool-btn danger" title="Hapus Tipe" onclick="App.quickOpsiModal('opsi_tipe', 'blk-tipe', 'delete', 'bulk_clear')">🗑</button>
+              </div>
+            </div>
+            <select id="blk-tipe" class="input"><option value="">-- Tetap (Tidak Diubah) --</option><option value="__CLEAR__">✕ Kosongkan Nilai</option>${tipes.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Foto Barang Massal (Tambah / Ganti / Hapus) & Penyesuaian Harga -->
+      <div class="form-row">
+        <div class="bulk-section-card" style="margin-bottom:0;">
+          <div style="font-weight:700;margin-bottom:8px;">🖼️ Foto Barang Massal (Tambah / Ganti / Hapus)</div>
+          <input id="blk-foto-kamera" type="file" accept="image/*" capture="environment" hidden onchange="App.handleBulkFotoFile(event)">
+          <input id="blk-foto-galeri" type="file" accept="image/*" hidden onchange="App.handleBulkFotoFile(event)">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('blk-foto-kamera').click()">📷 Kamera HP</button>
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('blk-foto-galeri').click()">📁 Pilih File</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="App.setBulkHapusFoto()">🗑 Hapus Foto</button>
+          </div>
+          <div id="blk-foto-preview"><small class="text-muted">Foto tetap (tidak diubah).</small></div>
+        </div>
+
+        <div class="bulk-section-card" style="margin-bottom:0;">
+          <div style="font-weight:700;margin-bottom:8px;">💰 Penyesuaian Harga Jual (Opsional)</div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Set dari Markup Modal (%)</label>
+            <input id="blk-markup" type="number" step="0.1" class="input tnum" placeholder="Misal: 18">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Atau Naikkan / Turunkan Harga Saat Ini (%)</label>
+            <input id="blk-naik" type="number" step="0.1" class="input tnum" placeholder="Misal: 5 atau -5">
+          </div>
+        </div>
+      </div>
     `, `
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitBulkBarang()">Terapkan</button>
-    `);
+      <button type="button" class="btn btn-primary" onclick="App.submitBulkBarang()">✓ Terapkan Ubah Massal</button>
+    `, true);
+
+    refreshBulkNamePreview();
   }
 
   async function submitBulkBarang() {
     const ids = getSelectedVisibleIds();
-    const kat = $('blk-kat').value;
-    const merek = capitalizeWords(($('blk-merek') && $('blk-merek').value || '').trim());
-    const markupPersen = $('blk-markup').value;
-    const naikPersen = $('blk-naik').value;
+    if (!ids.length) { closeModal(); return; }
+    const cariNama = ($('blk-cari-nama') && $('blk-cari-nama').value) || '';
+    const gantiNama = ($('blk-ganti-nama') && $('blk-ganti-nama').value) || '';
+    const gantiNamaPenuh = !!($('blk-nama-penuh') && $('blk-nama-penuh').checked);
+    const kat = $('blk-kat') ? $('blk-kat').value : '';
+    const sat = $('blk-sat') ? $('blk-sat').value : '';
+    const lok = $('blk-lok') ? $('blk-lok').value : '';
+    const merek = $('blk-merek') ? $('blk-merek').value : '';
+    const tipe = $('blk-tipe') ? $('blk-tipe').value : '';
+    const markupPersen = $('blk-markup') ? $('blk-markup').value : '';
+    const naikPersen = $('blk-naik') ? $('blk-naik').value : '';
+    const fotoBaru = _bulkFotoUrl;
+    const hapusFoto = _bulkHapusFoto;
     closeModal();
 
-    await Store.enqueueOrSend('barang.bulk', { ids, Kategori: kat, Merek: merek, markupPersen, naikPersen }, (snap) => {
+    const payload = {
+      ids,
+      cariNama,
+      gantiNama,
+      gantiNamaPenuh,
+      Kategori: kat,
+      Satuan: sat,
+      Lokasi: lok,
+      Merek: merek,
+      Tipe: tipe,
+      Foto: fotoBaru,
+      hapusFoto: hapusFoto,
+      markupPersen,
+      naikPersen
+    };
+
+    await Store.enqueueOrSend('barang.bulk', payload, (snap) => {
       (snap.barang || []).forEach(b => {
         if (ids.indexOf(b.ID) === -1) return;
+        const nextNama = computeBulkNewName(b.Nama, cariNama, gantiNama, gantiNamaPenuh);
+        if (nextNama && nextNama !== b.Nama) b.Nama = nextNama;
         if (kat) b.Kategori = kat;
-        if (merek) b.Merek = merek;
-        if (markupPersen !== '') b.HargaJual = Math.round(toNum(b.HargaBeli) * (1 + toNum(markupPersen) / 100));
-        else if (naikPersen !== '') b.HargaJual = Math.round(toNum(b.HargaJual) * (1 + toNum(naikPersen) / 100));
+        if (sat) b.Satuan = sat;
+        if (lok === '__CLEAR__') b.Lokasi = '';
+        else if (lok) b.Lokasi = lok;
+        if (merek === '__CLEAR__') b.Merek = '';
+        else if (merek) b.Merek = capitalizeWords(merek);
+        if (tipe === '__CLEAR__') b.Tipe = '';
+        else if (tipe) b.Tipe = tipe;
+        if (hapusFoto) b.Foto = '';
+        else if (fotoBaru) b.Foto = fotoBaru;
+        if (markupPersen !== '' && toNum(b.HargaBeli) > 0) {
+          b.HargaJual = Math.round(toNum(b.HargaBeli) * (1 + toNum(markupPersen) / 100));
+        } else if (naikPersen !== '') {
+          b.HargaJual = Math.round(toNum(b.HargaJual) * (1 + toNum(naikPersen) / 100));
+        }
       });
     });
     UI.selectedBarangIds = {};
-    toast('Perubahan massal berhasil diterapkan!', 'success');
+    toast(`Perubahan massal berhasil diterapkan pada ${ids.length} barang!`, 'success');
     renderCurrentView();
   }
 
@@ -3491,42 +4095,96 @@
     renderCurrentView();
   }
 
-  function openStokMasukModal() {
+  function findBarangInSnap(barangList, ref) {
+    const clean = String(ref || '').replace(/\s*\[[^\]]+\]\s*$/, '').trim().toLowerCase();
+    const bracketMatch = String(ref || '').match(/\[([^\]]+)\]/);
+    const bracketId = bracketMatch ? bracketMatch[1] : '';
+    return (barangList || []).find(b =>
+      b.ID === ref ||
+      (bracketId && b.ID === bracketId) ||
+      String(b.Nama || '').toLowerCase() === clean
+    ) || null;
+  }
+
+  function openStokMasukModal(id) {
     const d = Store.data;
-    openModal('Catat Stok Masuk Gudang', `
+    const sm = id ? (d.stokMasuk || []).find(x => x.ID === id) : null;
+    const matchedBrg = sm ? findBarangInSnap(d.barang, sm.Barang) : null;
+    openModal(sm ? 'Ubah Catatan Stok Masuk' : 'Catat Stok Masuk Gudang', `
       <div class="form-group">
         <label>Pilih Barang *</label>
-        <select id="sm-brg" class="input">${(d.barang || []).map(b => `<option value="${esc(b.ID)}">${esc(b.Nama)} (Stok: ${b.Stok} ${esc(b.Satuan)})</option>`).join('')}</select>
+        <select id="sm-brg" class="input">${(d.barang || []).map(b => `<option value="${esc(b.ID)}" ${matchedBrg && matchedBrg.ID === b.ID ? 'selected' : ''}>${esc(b.Nama)} (Stok: ${b.Stok} ${esc(b.Satuan)})</option>`).join('')}</select>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Qty Masuk (Satuan Dasar) *</label><input id="sm-qty" type="number" step="any" min="0.01" class="input tnum" value="10"></div>
-        <div class="form-group"><label>Harga Beli per Satuan (Rp)</label><input id="sm-harga" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="Kosongkan = harga lama"></div>
+        <div class="form-group"><label>Qty Masuk (Satuan Dasar) *</label><input id="sm-qty" type="number" step="any" min="0.01" class="input tnum" value="${sm ? toNum(sm.Qty) : 10}"></div>
+        <div class="form-group"><label>Harga Beli per Satuan (Rp)</label><input id="sm-harga" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="Kosongkan = harga lama" value="${sm && toNum(sm.HargaBeli) ? fmtRibuan(sm.HargaBeli) : ''}"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Supplier</label><input id="sm-sup" class="input" list="list-sup" placeholder="Nama Supplier"><datalist id="list-sup">${(d.supplier || []).map(s => `<option value="${esc(s.Nama)}">`).join('')}</datalist></div>
-        <div class="form-group"><label>Status Pembayaran</label><select id="sm-tipe" class="input"><option value="Lunas">Lunas</option><option value="Hutang">Hutang Supplier (Tempo)</option><option value="Konsinyasi">Konsinyasi / Titipan</option></select></div>
+        <div class="form-group"><label>Supplier</label><input id="sm-sup" class="input" list="list-sup" placeholder="Nama Supplier" value="${esc(sm && sm.Supplier !== '-' ? sm.Supplier : '')}"><datalist id="list-sup">${(d.supplier || []).map(s => `<option value="${esc(s.Nama)}">`).join('')}</datalist></div>
+        ${!sm ? `<div class="form-group"><label>Status Pembayaran</label><select id="sm-tipe" class="input"><option value="Lunas">Lunas</option><option value="Hutang">Hutang Supplier (Tempo)</option><option value="Konsinyasi">Konsinyasi / Titipan</option></select></div>` : `<div class="form-group"><label>Catatan / No. Referensi</label><input id="sm-ref" class="input" placeholder="SJ-001" value="${esc(sm.Catatan || '')}"></div>`}
       </div>
-      <div class="form-row">
-        <div class="form-group"><label>Jatuh Tempo (bila Hutang)</label><input id="sm-tempo" type="date" class="input"></div>
-        <div class="form-group"><label>No. Referensi</label><input id="sm-ref" class="input" placeholder="SJ-001"></div>
-      </div>
+      ${!sm ? `
+        <div class="form-row">
+          <div class="form-group"><label>Jatuh Tempo (bila Hutang)</label><input id="sm-tempo" type="date" class="input"></div>
+          <div class="form-group"><label>No. Referensi</label><input id="sm-ref" class="input" placeholder="SJ-001"></div>
+        </div>
+      ` : ''}
     `, `
+      ${sm && isAdmin() ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusStokMasuk('${esc(sm.ID)}')">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitStokMasuk()">Simpan Stok Masuk</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitStokMasuk('${sm ? esc(sm.ID) : ''}')">${sm ? 'Simpan Perubahan' : 'Simpan Stok Masuk'}</button>
     `);
   }
 
-  async function submitStokMasuk() {
+  async function submitStokMasuk(existingId) {
     const brgId = $('sm-brg').value;
     const qty = toNum($('sm-qty').value);
-    if (!brgId || qty <= 0) return;
+    if (!brgId || qty <= 0) { toast('Pilih barang dan isi Qty lebih dari 0.', 'warning'); return; }
     const b = (Store.data.barang || []).find(x => x.ID === brgId);
+    if (!b) return;
     const harga = toNum($('sm-harga').value) || toNum(b.HargaBeli);
-    const tipeBayar = $('sm-tipe').value;
     const sup = $('sm-sup').value.trim() || '-';
+    const ref = $('sm-ref') ? $('sm-ref').value.trim() : '';
+
+    if (existingId) {
+      closeModal();
+      await Store.enqueueOrSend('stok.masuk.ubah', { ID: existingId, BarangID: brgId, Qty: qty, HargaBeli: harga, Supplier: sup, Catatan: ref }, (snap) => {
+        const row = (snap.stokMasuk || []).find(x => x.ID === existingId);
+        if (!row) return;
+        const oldBrg = findBarangInSnap(snap.barang, row.Barang);
+        const newBrg = (snap.barang || []).find(x => x.ID === brgId);
+        const oldQty = toNum(row.Qty);
+        if (oldBrg && newBrg && oldBrg.ID === newBrg.ID) {
+          oldBrg.Stok = Number((toNum(oldBrg.Stok) + (qty - oldQty)).toFixed(4));
+          if (harga > 0) oldBrg.HargaBeli = harga;
+        } else {
+          if (oldBrg) oldBrg.Stok = Number((toNum(oldBrg.Stok) - oldQty).toFixed(4));
+          if (newBrg) { newBrg.Stok = Number((toNum(newBrg.Stok) + qty).toFixed(4)); if (harga > 0) newBrg.HargaBeli = harga; }
+        }
+        row.Barang = newBrg ? newBrg.Nama : row.Barang;
+        row.Satuan = newBrg ? newBrg.Satuan : row.Satuan;
+        row.Qty = qty;
+        row.HargaBeli = harga;
+        row.Supplier = sup;
+        row.Catatan = ref;
+        if (row.HutangID) {
+          const h = (snap.hutangSupplier || []).find(x => x.ID === row.HutangID);
+          if (h) {
+            h.Supplier = sup;
+            h.Total = Math.round(qty * harga);
+            h.Sisa = Math.max(0, h.Total - toNum(h.Dibayar));
+          }
+        }
+      });
+      toast('Catatan stok masuk diperbarui & stok disesuaikan!', 'success');
+      renderCurrentView();
+      return;
+    }
+
+    const tipeBayar = $('sm-tipe') ? $('sm-tipe').value : 'Lunas';
     const payload = {
       BarangID: brgId, Qty: qty, Satuan: b.Satuan, Isi: 1, HargaBeli: harga,
-      Supplier: sup, tipeBayar: tipeBayar, JatuhTempo: $('sm-tempo').value, Referensi: $('sm-ref').value
+      Supplier: sup, tipeBayar: tipeBayar, JatuhTempo: $('sm-tempo') ? $('sm-tempo').value : '', Referensi: ref
     };
     closeModal();
     await Store.enqueueOrSend('stok.masuk', payload, (snap) => {
@@ -3550,30 +4208,72 @@
     renderCurrentView();
   }
 
-  function openStokKeluarModal() {
+  async function hapusStokMasuk(id) {
+    const sm = (Store.data.stokMasuk || []).find(x => x.ID === id);
+    if (!sm || !confirm(`Hapus stok masuk "${sm.Barang}" (+${sm.Qty} ${sm.Satuan})? Stok barang akan dikurangi kembali.`)) return;
+    await Store.enqueueOrSend('stok.masuk.hapus', { ID: id }, (snap) => {
+      const brg = findBarangInSnap(snap.barang, sm.Barang);
+      if (brg) brg.Stok = Number((toNum(brg.Stok) - toNum(sm.Qty)).toFixed(4));
+      if (sm.HutangID) snap.hutangSupplier = (snap.hutangSupplier || []).filter(h => h.ID !== sm.HutangID);
+      snap.stokMasuk = (snap.stokMasuk || []).filter(x => x.ID !== id);
+    });
+    toast('Catatan stok masuk dihapus & stok disesuaikan.', 'info');
+    renderCurrentView();
+  }
+
+  function openStokKeluarModal(id) {
     const d = Store.data;
-    const alasans = parseJsonList((d.pengaturan || {}).opsi_alasan_keluar, ['Rusak / Pecah Gudang']);
-    openModal('Catat Stok Keluar', `
-      <div class="form-group"><label>Pilih Barang</label><select id="sk-brg" class="input">${(d.barang || []).map(b => `<option value="${esc(b.ID)}">${esc(b.Nama)} (Stok: ${b.Stok} ${esc(b.Satuan)})</option>`).join('')}</select></div>
+    const sk = id ? (d.stokKeluar || []).find(x => x.ID === id) : null;
+    const matchedBrg = sk ? findBarangInSnap(d.barang, sk.Barang) : null;
+    const alasans = getOpsiList('opsi_alasan_keluar', sk && sk.Alasan);
+    if (!alasans.length) alasans.push('Rusak / Pecah Gudang');
+    openModal(sk ? 'Ubah Catatan Stok Keluar' : 'Catat Stok Keluar', `
+      <div class="form-group"><label>Pilih Barang</label><select id="sk-brg" class="input">${(d.barang || []).map(b => `<option value="${esc(b.ID)}" ${matchedBrg && matchedBrg.ID === b.ID ? 'selected' : ''}>${esc(b.Nama)} (Stok: ${b.Stok} ${esc(b.Satuan)})</option>`).join('')}</select></div>
       <div class="form-row">
-        <div class="form-group"><label>Qty Keluar</label><input id="sk-qty" type="number" step="any" min="0.01" class="input tnum" value="1"></div>
-        <div class="form-group"><label>Alasan</label><select id="sk-alasan" class="input">${alasans.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Qty Keluar</label><input id="sk-qty" type="number" step="any" min="0.01" class="input tnum" value="${sk ? toNum(sk.Qty) : 1}"></div>
+        <div class="form-group"><label>Alasan</label><select id="sk-alasan" class="input">${alasans.map(a => `<option value="${esc(a)}" ${sk && sk.Alasan === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
       </div>
-      <div class="form-group"><label>Catatan</label><input id="sk-cat" class="input"></div>
+      <div class="form-group"><label>Catatan</label><input id="sk-cat" class="input" value="${esc(sk ? (sk.Catatan || '') : '')}"></div>
     `, `
+      ${sk && isAdmin() ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusStokKeluar('${esc(sk.ID)}')">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitStokKeluar()">Simpan</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitStokKeluar('${sk ? esc(sk.ID) : ''}')">${sk ? 'Simpan Perubahan' : 'Simpan'}</button>
     `);
   }
 
-  async function submitStokKeluar() {
+  async function submitStokKeluar(existingId) {
     const brgId = $('sk-brg').value;
     const qty = toNum($('sk-qty').value);
     const alasan = $('sk-alasan').value;
     const cat = $('sk-cat').value.trim();
     const b = (Store.data.barang || []).find(x => x.ID === brgId);
-    if (!b || qty <= 0) return;
+    if (!b || qty <= 0) { toast('Pilih barang dan isi Qty lebih dari 0.', 'warning'); return; }
     closeModal();
+
+    if (existingId) {
+      await Store.enqueueOrSend('stok.keluar.ubah', { ID: existingId, BarangID: brgId, Qty: qty, Alasan: alasan, Catatan: cat }, (snap) => {
+        const row = (snap.stokKeluar || []).find(x => x.ID === existingId);
+        if (!row) return;
+        const oldBrg = findBarangInSnap(snap.barang, row.Barang);
+        const newBrg = (snap.barang || []).find(x => x.ID === brgId);
+        const oldQty = toNum(row.Qty);
+        if (oldBrg && newBrg && oldBrg.ID === newBrg.ID) {
+          oldBrg.Stok = Number((toNum(oldBrg.Stok) - (qty - oldQty)).toFixed(4));
+        } else {
+          if (oldBrg) oldBrg.Stok = Number((toNum(oldBrg.Stok) + oldQty).toFixed(4));
+          if (newBrg) newBrg.Stok = Number((toNum(newBrg.Stok) - qty).toFixed(4));
+        }
+        row.Barang = newBrg ? newBrg.Nama : row.Barang;
+        row.Satuan = newBrg ? newBrg.Satuan : row.Satuan;
+        row.Qty = qty;
+        row.Alasan = alasan;
+        row.Catatan = cat;
+      });
+      toast('Catatan stok keluar diperbarui & stok disesuaikan!', 'success');
+      renderCurrentView();
+      return;
+    }
+
     await Store.enqueueOrSend('stok.keluar', { BarangID: brgId, Qty: qty, Satuan: b.Satuan, Isi: 1, Alasan: alasan, Catatan: cat }, (snap) => {
       const target = (snap.barang || []).find(x => x.ID === brgId);
       if (target) target.Stok = toNum(target.Stok) - qty;
@@ -3583,6 +4283,18 @@
       });
     });
     toast('Stok keluar tercatat.', 'info');
+    renderCurrentView();
+  }
+
+  async function hapusStokKeluar(id) {
+    const sk = (Store.data.stokKeluar || []).find(x => x.ID === id);
+    if (!sk || !confirm(`Hapus stok keluar "${sk.Barang}" (-${sk.Qty} ${sk.Satuan})? Stok barang akan dikembalikan.`)) return;
+    await Store.enqueueOrSend('stok.keluar.hapus', { ID: id }, (snap) => {
+      const brg = findBarangInSnap(snap.barang, sk.Barang);
+      if (brg) brg.Stok = Number((toNum(brg.Stok) + toNum(sk.Qty)).toFixed(4));
+      snap.stokKeluar = (snap.stokKeluar || []).filter(x => x.ID !== id);
+    });
+    toast('Catatan stok keluar dihapus & stok dikembalikan.', 'info');
     renderCurrentView();
   }
 
@@ -3620,7 +4332,7 @@
         const b = (snap.barang || []).find(x => x.ID === it.BarangID);
         if (!b) return;
         snap.stokOpname.push({
-          ID: 'OPI-' + Math.random(), Batch: batch, Tanggal: new Date().toISOString().slice(0, 19),
+          ID: 'OPI-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), Batch: batch, Tanggal: new Date().toISOString().slice(0, 19),
           Barang: b.Nama + ' [' + b.ID + ']', StokSistem: b.Stok, StokFisik: it.StokFisik,
           Selisih: it.StokFisik - toNum(b.Stok), Status: langsung ? 'Disetujui' : 'Menunggu', Pengaju: Store.session.user.Nama
         });
@@ -3631,24 +4343,316 @@
     renderCurrentView();
   }
 
-  function openSupplierModal() {
-    openModal('Tambah Supplier Baru', `
-      <div class="form-group"><label>Nama Supplier *</label><input id="sup-nama" class="input"></div>
-      <div class="form-group"><label>Telepon / WA</label><input id="sup-telp" class="input"></div>
-      <div class="form-group"><label>Alamat</label><input id="sup-alamat" class="input"></div>
+  function openEditOpnameModal(id) {
+    const op = (Store.data.stokOpname || []).find(x => x.ID === id);
+    if (!op) return;
+    openModal('Ubah Catatan Stok Opname', `
+      <p style="margin-top:0;">Barang: <b>${esc(op.Barang)}</b> • Stok Sistem Awal: <b class="tnum">${num(op.StokSistem)}</b></p>
+      <div class="form-row">
+        <div class="form-group"><label>Stok Fisik Baru *</label><input id="op-edit-fisik" type="number" step="any" class="input tnum fw-700" value="${toNum(op.StokFisik)}"></div>
+        ${isAdmin() ? `
+          <div class="form-group">
+            <label>Status Opname</label>
+            <select id="op-edit-status" class="input">
+              <option value="Disetujui" ${op.Status === 'Disetujui' ? 'selected' : ''}>Disetujui (Terapkan ke Stok)</option>
+              <option value="Menunggu" ${op.Status === 'Menunggu' ? 'selected' : ''}>Menunggu</option>
+              <option value="Ditolak" ${op.Status === 'Ditolak' ? 'selected' : ''}>Ditolak</option>
+            </select>
+          </div>
+        ` : ''}
+      </div>
     `, `
+      ${isAdmin() ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusOpname('${esc(op.ID)}')">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitSupplier()">Simpan</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitEditOpname('${esc(op.ID)}')">Simpan Perubahan</button>
     `);
   }
 
-  async function submitSupplier() {
-    const Nama = capitalizeWords($('sup-nama').value.trim());
-    if (!Nama) return;
-    const row = { ID: 'SUP-' + Date.now(), Nama, Telepon: $('sup-telp').value.trim(), Alamat: $('sup-alamat').value.trim(), Catatan: '' };
+  async function submitEditOpname(id) {
+    const op = (Store.data.stokOpname || []).find(x => x.ID === id);
+    if (!op) return;
+    const fisikBaru = toNum($('op-edit-fisik').value);
+    const statusBaru = ($('op-edit-status') && $('op-edit-status').value) || op.Status;
     closeModal();
-    await Store.enqueueOrSend('supplier.simpan', row, (snap) => { snap.supplier.push(row); });
-    toast('Supplier ditambahkan.', 'success');
+    await Store.enqueueOrSend('opname.ubah', { ID: id, StokFisik: fisikBaru, Status: statusBaru }, (snap) => {
+      const target = (snap.stokOpname || []).find(x => x.ID === id);
+      if (!target) return;
+      target.StokFisik = fisikBaru;
+      target.Selisih = Number((fisikBaru - toNum(target.StokSistem)).toFixed(4));
+      target.Status = statusBaru;
+      if (statusBaru === 'Disetujui') {
+        const brg = findBarangInSnap(snap.barang, target.Barang);
+        if (brg) brg.Stok = fisikBaru;
+      }
+    });
+    toast('Catatan stok opname diperbarui!', 'success');
+    renderCurrentView();
+  }
+
+  async function hapusOpname(id) {
+    const op = (Store.data.stokOpname || []).find(x => x.ID === id);
+    if (!op) return;
+    const kembalikan = op.Status === 'Disetujui'
+      ? confirm(`Hapus catatan opname "${op.Barang}"?\n\nKlik OK jika ingin menghapus sekaligus MENGEMBALIKAN selisih stok (${op.Selisih}).`)
+      : confirm(`Hapus catatan opname "${op.Barang}"?`);
+    if (!kembalikan && op.Status !== 'Disetujui') return;
+    if (op.Status === 'Disetujui' && !kembalikan) {
+      if (!confirm('Hapus catatan opname saja TANPA mengubah stok barang saat ini?')) return;
+    }
+    await Store.enqueueOrSend('opname.hapus', { ID: id, kembalikanStok: !!kembalikan }, (snap) => {
+      if (kembalikan && op.Status === 'Disetujui') {
+        const brg = findBarangInSnap(snap.barang, op.Barang);
+        if (brg) brg.Stok = Number((toNum(brg.Stok) - toNum(op.Selisih)).toFixed(4));
+      }
+      snap.stokOpname = (snap.stokOpname || []).filter(x => x.ID !== id);
+    });
+    toast('Catatan opname dihapus.', 'info');
+    renderCurrentView();
+  }
+
+  function openSupplierModal(id) {
+    const s = id ? (Store.data.supplier || []).find(x => x.ID === id) : null;
+    openModal(s ? 'Ubah Data Supplier' : 'Tambah Supplier Baru', `
+      <div class="form-group"><label>Nama Supplier *</label><input id="sup-nama" class="input" value="${esc(s ? s.Nama : '')}"></div>
+      <div class="form-group"><label>Telepon / WA</label><input id="sup-telp" class="input" value="${esc(s ? (s.Telepon || '') : '')}"></div>
+      <div class="form-group"><label>Alamat</label><input id="sup-alamat" class="input" value="${esc(s ? (s.Alamat || '') : '')}"></div>
+      <div class="form-group"><label>Catatan (Opsional)</label><input id="sup-cat" class="input" value="${esc(s ? (s.Catatan || '') : '')}"></div>
+    `, `
+      ${s ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusSupplier('${esc(s.ID)}')">🗑 Hapus</button>` : ''}
+      <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitSupplier('${s ? esc(s.ID) : ''}')">Simpan</button>
+    `);
+  }
+
+  async function submitSupplier(existingId) {
+    const Nama = capitalizeWords($('sup-nama').value.trim());
+    if (!Nama) { toast('Nama supplier wajib diisi.', 'warning'); return; }
+    const old = existingId ? (Store.data.supplier || []).find(x => x.ID === existingId) : null;
+    const row = {
+      ID: existingId || ('SUP-' + Date.now()),
+      Nama,
+      Telepon: $('sup-telp').value.trim(),
+      Alamat: $('sup-alamat').value.trim(),
+      Catatan: $('sup-cat') ? $('sup-cat').value.trim() : ''
+    };
+    closeModal();
+    await Store.enqueueOrSend('supplier.simpan', row, (snap) => {
+      snap.supplier = snap.supplier || [];
+      const idx = snap.supplier.findIndex(x => x.ID === row.ID);
+      if (idx > -1) snap.supplier[idx] = row;
+      else snap.supplier.push(row);
+      if (old && old.Nama && old.Nama !== Nama) {
+        ['stokMasuk', 'hutangSupplier', 'titipanSupplier'].forEach(k => {
+          (snap[k] || []).forEach(r => { if (r.Supplier === old.Nama) r.Supplier = Nama; });
+        });
+      }
+    });
+    toast(existingId ? 'Data supplier diperbarui.' : 'Supplier ditambahkan.', 'success');
+    renderCurrentView();
+  }
+
+  // ===== BARANG TITIPAN SUPPLIER (Konsinyasi Masuk, Laku/Setor, Retur & Riwayat) =====
+  function openTitipanSupplierModal(id) {
+    const d = Store.data;
+    const ts = id ? (d.titipanSupplier || []).find(x => x.ID === id) : null;
+    const parsed = ts ? parseTitipanCatatan(ts.Catatan) : { note: '', riwayat: [] };
+    openModal(ts ? 'Ubah Barang Titipan Supplier' : 'Catat Barang Titipan Supplier', `
+      <div class="form-row">
+        <div class="form-group">
+          <label>Nama Supplier *</label>
+          <input id="ts-sup" class="input" list="ts-sup-list" placeholder="CV Baja Mandiri Utama" value="${esc(ts ? ts.Supplier : '')}">
+          <datalist id="ts-sup-list">${(d.supplier || []).map(s => `<option value="${esc(s.Nama)}">`).join('')}</datalist>
+        </div>
+        <div class="form-group">
+          <label>Hubungkan ke Katalog Barang (Opsional)</label>
+          <select id="ts-brgid" class="input" onchange="App.onTitipanSupBarangSelect(this.value)">
+            <option value="">-- Tulis Manual / Barang Baru --</option>
+            ${(d.barang || []).map(b => `<option value="${esc(b.ID)}" ${ts && ts.BarangID === b.ID ? 'selected' : ''}>${esc(b.Nama)} (${esc(b.Satuan)})</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-row-3">
+        <div class="form-group"><label>Nama Barang Titipan *</label><input id="ts-brg" class="input" placeholder="Besi Beton 10mm" value="${esc(ts ? ts.Barang : '')}"></div>
+        <div class="form-group"><label>Jumlah Awal Titipan *</label><input id="ts-jml" type="number" step="any" min="0.01" class="input tnum fw-700" value="${ts ? toNum(ts.JumlahAwal) : 20}"></div>
+        <div class="form-group"><label>Satuan</label><input id="ts-sat" class="input" value="${esc(ts ? ts.Satuan : 'Pcs')}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Harga Modal / Setor ke Supplier (Rp)</label><input id="ts-modal" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="0" value="${ts && toNum(ts.HargaModal) ? fmtRibuan(ts.HargaModal) : ''}"></div>
+        <div class="form-group"><label>Catatan (Opsional)</label><input id="ts-cat" class="input" placeholder="Setor tiap akhir bulan" value="${esc(parsed.note)}"></div>
+      </div>
+      ${!ts ? `
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" id="ts-add-stok" checked style="width:17px;height:17px;accent-color:var(--primary);">
+          <span>Tambahkan jumlah titipan ini ke Stok Katalog Barang (bila barang katalog dipilih)</span>
+        </label>
+      ` : ''}
+    `, `
+      ${ts && isAdmin() ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusTitipanSupplier('${esc(ts.ID)}')">🗑 Hapus</button>` : ''}
+      <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitTitipanSupplier('${ts ? esc(ts.ID) : ''}')">Simpan Titipan Supplier</button>
+    `);
+  }
+
+  function onTitipanSupBarangSelect(brgId) {
+    const b = (Store.data.barang || []).find(x => x.ID === brgId);
+    if (!b) return;
+    if ($('ts-brg')) $('ts-brg').value = b.Nama;
+    if ($('ts-sat')) $('ts-sat').value = b.Satuan || 'Pcs';
+    if ($('ts-modal') && toNum(b.HargaBeli) > 0) $('ts-modal').value = fmtRibuan(b.HargaBeli);
+  }
+
+  async function submitTitipanSupplier(existingId) {
+    const Supplier = capitalizeWords($('ts-sup').value.trim());
+    const BarangID = $('ts-brgid').value;
+    const Barang = capitalizeWords($('ts-brg').value.trim());
+    const JumlahAwal = toNum($('ts-jml').value);
+    const Satuan = $('ts-sat').value.trim() || 'Pcs';
+    const HargaModal = toNum($('ts-modal').value);
+    const Catatan = $('ts-cat').value.trim();
+    const tambahKeStok = !existingId && !!($('ts-add-stok') && $('ts-add-stok').checked);
+
+    if (!Supplier || !Barang || JumlahAwal <= 0) {
+      toast('Nama supplier, nama barang, dan jumlah titipan wajib diisi.', 'warning');
+      return;
+    }
+    const old = existingId ? (Store.data.titipanSupplier || []).find(x => x.ID === existingId) : null;
+    const parsedOld = parseTitipanCatatan(old ? old.Catatan : '');
+    const terjual = old ? toNum(old.Terjual) : 0;
+    const diretur = old ? toNum(old.Diretur) : 0;
+    const sisa = Math.max(0, Number((JumlahAwal - terjual - diretur).toFixed(4)));
+    const row = {
+      ID: existingId || ('TTS-' + Date.now()),
+      Tanggal: (old && old.Tanggal) || new Date().toISOString().slice(0, 19),
+      Supplier, BarangID, Barang, JumlahAwal, Sisa: sisa, Terjual: terjual, Diretur: diretur,
+      Satuan, HargaModal,
+      Status: sisa <= 0 ? 'Selesai' : 'Aktif Dititipkan',
+      Catatan: packTitipanCatatan(Catatan, parsedOld.riwayat)
+    };
+    closeModal();
+    UI.stokTab = 'titipan_supplier';
+
+    await Store.enqueueOrSend('titipanSupplier.simpan', Object.assign({}, row, { Catatan, tambahKeStok }), (snap) => {
+      snap.titipanSupplier = snap.titipanSupplier || [];
+      const idx = snap.titipanSupplier.findIndex(x => x.ID === row.ID);
+      if (idx > -1) snap.titipanSupplier[idx] = row;
+      else snap.titipanSupplier.push(row);
+      if (tambahKeStok && BarangID) {
+        const b = (snap.barang || []).find(x => x.ID === BarangID);
+        if (b) b.Stok = Number((toNum(b.Stok) + JumlahAwal).toFixed(4));
+      }
+    });
+    toast(existingId ? 'Titipan supplier diperbarui!' : 'Barang titipan supplier berhasil dicatat!', 'success');
+    renderCurrentView();
+  }
+
+  function openAksiTitipanSupplierModal(id, mode) {
+    const ts = (Store.data.titipanSupplier || []).find(x => x.ID === id);
+    if (!ts) return;
+    const isRetur = mode === 'retur';
+    openModal((isRetur ? 'Retur Barang Titipan ke ' : 'Catat Laku / Setor ke ') + ts.Supplier, `
+      <p style="margin-top:0;">Barang: <b>${esc(ts.Barang)}</b> • Sisa Titipan: <b class="text-primary-blue tnum">${num(ts.Sisa)} ${esc(ts.Satuan)}</b></p>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Jumlah ${isRetur ? 'Diretur ke Supplier' : 'Terjual / Disetor'} (${esc(ts.Satuan)}) *</label>
+          <input id="tsa-jml" type="number" step="any" min="0.01" max="${toNum(ts.Sisa)}" class="input tnum fw-700" value="${toNum(ts.Sisa)}">
+        </div>
+        <div class="form-group">
+          <label>Catatan (Opsional)</label>
+          <input id="tsa-ket" class="input" placeholder="${isRetur ? 'Diambil sales supplier' : 'Setoran tunai / transfer'}">
+        </div>
+      </div>
+      ${isRetur && ts.BarangID ? `
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" id="tsa-kurangi-stok" checked style="width:17px;height:17px;accent-color:var(--primary);">
+          <span>Kurangi otomatis dari Stok Katalog Barang</span>
+        </label>
+      ` : ''}
+    `, `
+      <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitAksiTitipanSupplier('${esc(ts.ID)}', '${isRetur ? 'retur' : 'laku'}')">Simpan</button>
+    `);
+  }
+
+  async function submitAksiTitipanSupplier(id, mode) {
+    const ts = (Store.data.titipanSupplier || []).find(x => x.ID === id);
+    if (!ts) return;
+    const qty = toNum($('tsa-jml').value);
+    const ket = $('tsa-ket').value.trim();
+    const kurangiStok = $('tsa-kurangi-stok') ? $('tsa-kurangi-stok').checked : true;
+    if (qty <= 0 || qty > toNum(ts.Sisa)) {
+      toast('Jumlah harus antara 0 dan ' + ts.Sisa + ' ' + ts.Satuan + '.', 'warning');
+      return;
+    }
+    closeModal();
+    const waktu = new Date().toISOString().slice(0, 19);
+    await Store.enqueueOrSend('titipanSupplier.aksi', { ID: id, mode, Jumlah: qty, Catatan: ket, kurangiStok }, (snap) => {
+      const t = (snap.titipanSupplier || []).find(x => x.ID === id);
+      if (!t) return;
+      if (mode === 'retur') t.Diretur = Number((toNum(t.Diretur) + qty).toFixed(4));
+      else t.Terjual = Number((toNum(t.Terjual) + qty).toFixed(4));
+      t.Sisa = Math.max(0, Number((toNum(t.Sisa) - qty).toFixed(4)));
+      t.Status = t.Sisa <= 0 ? 'Selesai' : 'Aktif Dititipkan';
+      const parsed = parseTitipanCatatan(t.Catatan);
+      parsed.riwayat.push({
+        tanggal: waktu,
+        tipe: mode === 'retur' ? 'Retur ke Supplier' : 'Terjual / Disetor',
+        jumlah: qty,
+        satuan: t.Satuan,
+        sisa: t.Sisa,
+        ket,
+        oleh: Store.session.user.Nama
+      });
+      t.Catatan = packTitipanCatatan(parsed.note, parsed.riwayat);
+      if (mode === 'retur' && kurangiStok && t.BarangID) {
+        const b = (snap.barang || []).find(x => x.ID === t.BarangID);
+        if (b) b.Stok = Number((toNum(b.Stok) - qty).toFixed(4));
+      }
+    });
+    toast(mode === 'retur' ? 'Retur barang titipan supplier tercatat!' : 'Setoran / laku titipan supplier tercatat!', 'success');
+    renderCurrentView();
+  }
+
+  function openRiwayatTitipanSupplierModal(id) {
+    const ts = (Store.data.titipanSupplier || []).find(x => x.ID === id);
+    if (!ts) return;
+    const parsed = parseTitipanCatatan(ts.Catatan);
+    const riw = parsed.riwayat.slice().reverse();
+    openModal('Riwayat Titipan Supplier — ' + ts.Supplier, `
+      <div style="padding:12px 14px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);margin-bottom:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;">
+        <div><small class="text-muted">Awal</small><div class="fw-700 tnum">${num(ts.JumlahAwal)} ${esc(ts.Satuan)}</div></div>
+        <div><small class="text-muted">Laku/Setor</small><div class="fw-700 tnum text-success">${num(ts.Terjual)}</div></div>
+        <div><small class="text-muted">Diretur</small><div class="fw-700 tnum text-warning">${num(ts.Diretur)}</div></div>
+        <div><small class="text-muted">Sisa</small><div class="fw-700 tnum text-primary-blue">${num(ts.Sisa)}</div></div>
+      </div>
+      <div style="font-size:13px;margin-bottom:10px;">Barang: <b>${esc(ts.Barang)}</b> • Modal Setor: <b class="tnum">${rp(ts.HargaModal)} / ${esc(ts.Satuan)}</b> (Nilai Laku: <b class="text-success tnum">${rp(toNum(ts.Terjual) * toNum(ts.HargaModal))}</b>)</div>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;">
+        ${riw.length === 0 ? `<p class="text-center text-muted" style="padding:14px 0;">Belum ada riwayat setoran atau retur.</p>` : riw.map(r => `
+          <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;font-size:13px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <b>${esc(r.tipe || 'Mutasi')} — ${num(r.jumlah)} ${esc(r.satuan || ts.Satuan)}</b>
+              <small class="text-muted tnum">Sisa: ${num(r.sisa)}</small>
+            </div>
+            <div class="text-muted" style="font-size:12px;margin-top:2px;">${fmtDateTime(r.tanggal)} • Oleh <b>${esc(r.oleh || '-')}</b>${r.ket ? ' • ' + esc(r.ket) : ''}</div>
+          </div>
+        `).join('')}
+      </div>
+    `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`);
+  }
+
+  async function hapusTitipanSupplier(id) {
+    const ts = (Store.data.titipanSupplier || []).find(x => x.ID === id);
+    if (!ts || !confirm(`Hapus data titipan supplier "${ts.Barang}" (${ts.Supplier})?`)) return;
+    const kurangiStok = (ts.BarangID && toNum(ts.Sisa) > 0)
+      ? confirm(`Barang ini masih memiliki sisa titipan ${ts.Sisa} ${ts.Satuan}.\nKlik OK jika ingin ikut mengurangi sisa tersebut dari Stok Katalog Barang, atau Cancel jika hanya menghapus catatan titipan.`)
+      : false;
+    await Store.enqueueOrSend('titipanSupplier.hapus', { ID: id, kurangiStok }, (snap) => {
+      if (kurangiStok && ts.BarangID && toNum(ts.Sisa) > 0) {
+        const b = (snap.barang || []).find(x => x.ID === ts.BarangID);
+        if (b) b.Stok = Number((toNum(b.Stok) - toNum(ts.Sisa)).toFixed(4));
+      }
+      snap.titipanSupplier = (snap.titipanSupplier || []).filter(x => x.ID !== id);
+    });
+    toast('Data titipan supplier dihapus.', 'info');
     renderCurrentView();
   }
 
@@ -3854,19 +4858,91 @@
         Store.saveSnapshot();
       }
     }
+    cetakKwitansiPiutang(id);
+  }
+
+  // ===== MODAL KWITANSI PELUNASAN PIUTANG & TAGIHAN (Pilih Thermal 80mm atau Resmi A5!) =====
+  function openKwitansiModal(kwDoc) {
+    UI.activeKwitansiDoc = kwDoc;
+    const s = Store.data.pengaturan || {};
+    const prefs = Object.assign({}, Printer.getDevicePrefs(s), { kertas: '80' });
+    const is80 = UI.kwitansiFormat !== 'a5';
+    const thermalData = Printer.mapKwitansiToThermal80(kwDoc, s);
+    const previewContent = is80
+      ? `<div class="thermal-preview-stage">${Printer.renderPreviewHtml(thermalData, prefs)}</div>`
+      : `<div class="a5-preview-wrap">${Printer.renderDokumenA5Html(kwDoc, prefs)}</div>`;
+
+    openModal('Cetak Kwitansi — ' + kwDoc.nomor, `
+      <div style="display:flex;justify-content:center;margin-bottom:14px;">
+        <div class="seg-toggle">
+          <button type="button" class="${is80 ? 'active' : ''}" onclick="App.setKwitansiFormat('80mm')">🧾 Kertas Thermal 80 mm</button>
+          <button type="button" class="${!is80 ? 'active' : ''}" onclick="App.setKwitansiFormat('a5')">📄 Kwitansi Resmi A5</button>
+        </div>
+      </div>
+      <div style="margin-bottom:14px;">${previewContent}</div>
+      ${is80 ? `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;">
+          <button type="button" class="btn btn-primary" onclick="App.doKwitansiAction('print80')">🖨 Cetak (80mm)</button>
+          <button type="button" class="btn btn-success" onclick="App.doKwitansiAction('wa_png')">📲 Bagikan WA PNG</button>
+          <button type="button" class="btn" onclick="App.doKwitansiAction('png')">⬇ Unduh PNG</button>
+          <button type="button" class="btn" onclick="App.doKwitansiAction('bt')">🔵 Bluetooth</button>
+          <button type="button" class="btn" onclick="App.doKwitansiAction('rawbt')">🤖 RawBT</button>
+        </div>
+      ` : `
+        <div style="display:flex;justify-content:center;">
+          <button type="button" class="btn btn-primary btn-lg" onclick="App.doKwitansiAction('printA5')">🖨 Cetak Kwitansi Resmi A5</button>
+        </div>
+      `}
+    `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`, true);
+  }
+
+  function setKwitansiFormat(fmt) {
+    UI.kwitansiFormat = fmt === 'a5' ? 'a5' : '80mm';
+    if (UI.activeKwitansiDoc) openKwitansiModal(UI.activeKwitansiDoc);
+  }
+
+  async function doKwitansiAction(mode) {
+    const kwDoc = UI.activeKwitansiDoc;
+    if (!kwDoc) return;
+    const s = Store.data.pengaturan || {};
+    const prefs = Object.assign({}, Printer.getDevicePrefs(s), { kertas: '80' });
+    const thermalData = Printer.mapKwitansiToThermal80(kwDoc, s);
+    try {
+      if (mode === 'printA5') Printer.printDokumenResmi(kwDoc, prefs);
+      else if (mode === 'print80') Printer.printBrowser(thermalData, prefs);
+      else if (mode === 'png') { await Printer.downloadPng(thermalData, prefs); toast('Gambar kwitansi 80mm PNG diunduh.', 'success'); }
+      else if (mode === 'wa_png') { const r = await Printer.shareWhatsAppPng(thermalData, prefs, kwDoc.waPhone || ''); toast(r.message, 'success'); }
+      else if (mode === 'bt') { await Printer.printWebBluetooth(thermalData, prefs); toast('Terkirim ke printer Bluetooth 80mm!', 'success'); }
+      else if (mode === 'rawbt') Printer.printRawBt(thermalData, prefs);
+    } catch (e) {
+      toast(e.message || 'Gagal mencetak kwitansi.', 'danger');
+    }
   }
 
   function cetakKwitansiPiutang(id) {
     const pt = (Store.data.piutang || []).find(x => x.ID === id);
     const s = Store.data.pengaturan || {};
     if (!pt) return;
-    const nomor = String(pt._lastKw || ('KW-' + pt.No)).split('.')[0];
-    Printer.printDokumenResmi({
+    const riw = parsePiutangRiwayat(pt);
+    const lastPay = riw.length ? riw[riw.length - 1] : null;
+    const nomor = String(pt._lastKw || (lastPay && lastPay.noKwitansi) || ('KW-' + pt.No)).split('.')[0];
+    const plg = (Store.data.pelanggan || []).find(p => p.Nama === pt.Pelanggan);
+    openKwitansiModal({
       tokoNama: s.toko_nama, tokoAlamat: s.toko_alamat, tokoWa: s.toko_wa,
-      judul: 'KWITANSI PELUNASAN PIUTANG',
-      nomor: nomor, tanggal: fmtDate(todayStr()), subjek: pt.Pelanggan,
-      keterangan: 'Pembayaran Nota ' + pt.No + ' (Sisa: ' + rp(pt.Sisa) + ')',
-      nominal: pt.SudahDibayar, metode: pt.Status, qrToken: pt._lastKw || nomor, oleh: Store.session.user.Nama
+      judul: toNum(pt.Sisa) <= 0 ? 'KWITANSI PELUNASAN PIUTANG' : 'KWITANSI CICILAN PIUTANG',
+      nomor: nomor,
+      noNota: pt.No,
+      tanggal: fmtDate(todayStr()),
+      subjek: pt.Pelanggan,
+      waPhone: plg ? plg.WhatsApp : '',
+      totalTagihan: toNum(pt.Jumlah),
+      bayarSaatIni: lastPay ? toNum(lastPay.jumlah) : toNum(pt.SudahDibayar),
+      nominal: toNum(pt.SudahDibayar),
+      sisa: toNum(pt.Sisa),
+      keterangan: 'Pembayaran Nota ' + pt.No + (toNum(pt.Sisa) > 0 ? ' (Sisa: ' + rp(pt.Sisa) + ')' : ' (LUNAS)'),
+      metode: (lastPay && lastPay.metode) || pt.Status,
+      qrToken: pt._lastKw || nomor,
+      oleh: Store.session.user.Nama
     });
   }
 
@@ -4126,24 +5202,40 @@
     const s = Store.data.pengaturan || {};
     if (!tg) return;
     const kw = (pb && pb.NoKwitansi) || ('KW-' + tg.TagihanID);
-    Printer.printDokumenResmi({
+    const plg = (Store.data.pelanggan || []).find(p => p.Nama === tg.NamaPelanggan);
+    openKwitansiModal({
       tokoNama: s.toko_nama, tokoAlamat: s.toko_alamat, tokoWa: s.toko_wa,
-      judul: 'KWITANSI TAGIHAN PROYEK', nomor: kw, tanggal: fmtDate(tg.TanggalLunas || todayStr()),
-      subjek: tg.NamaPelanggan, keterangan: tg.NamaTagihan, nominal: tg.Jumlah,
+      judul: 'KWITANSI TAGIHAN PROYEK', nomor: kw, noNota: tg.TagihanID,
+      tanggal: fmtDate(tg.TanggalLunas || todayStr()),
+      subjek: tg.NamaPelanggan, waPhone: plg ? plg.WhatsApp : '',
+      totalTagihan: toNum(tg.Jumlah), bayarSaatIni: toNum(tg.Jumlah),
+      nominal: toNum(tg.Jumlah), sisa: 0,
+      keterangan: tg.NamaTagihan,
       metode: (pb && pb.Metode) || 'Terverifikasi', qrToken: (pb && pb.qrToken) || kw, oleh: Store.session.user.Nama
     });
   }
 
-  // Kendaraan (Tambah, Ubah, Hapus & Popup Riwayat Servis!)
+  // Kendaraan (Tambah, Ubah, Hapus, Kelola Jenis Kendaraan & Popup Riwayat Servis!)
   function openKendaraanModal(id) {
     const k = id ? (Store.data.kendaraan || []).find(x => x.ID === id) : null;
+    const jenisList = getOpsiList('opsi_jenis_kendaraan', k && k.Jenis);
     openModal(k ? 'Ubah Armada Kendaraan' : 'Tambah Armada Kendaraan', `
       <div class="form-row">
         <div class="form-group"><label>Nama Kendaraan *</label><input id="knd-nama" class="input" value="${esc(k ? k.Nama : '')}" placeholder="Isuzu Elf / Pickup Putih"></div>
         <div class="form-group"><label>Nomor Polisi</label><input id="knd-nopol" class="input" value="${esc(k ? k.NoPolisi : '')}" placeholder="B 9142 TDA"></div>
       </div>
       <div class="form-row-3">
-        <div class="form-group"><label>Jenis</label><select id="knd-jenis" class="input">${['Truk Engkel','Pick Up','Dump Truck','Motor Kurir'].map(j => `<option value="${j}" ${k && k.Jenis === j ? 'selected' : ''}>${j}</option>`).join('')}</select></div>
+        <div class="form-group">
+          <div class="label-with-tools">
+            <label style="margin:0;">Jenis Kendaraan</label>
+            <div class="mini-tool-group">
+              <button type="button" class="mini-tool-btn" title="Tambah Jenis Kendaraan" onclick="App.quickOpsiModal('opsi_jenis_kendaraan', 'knd-jenis', 'add', 'required')">+</button>
+              <button type="button" class="mini-tool-btn" title="Edit Jenis Kendaraan" onclick="App.quickOpsiModal('opsi_jenis_kendaraan', 'knd-jenis', 'rename', 'required')">✎</button>
+              <button type="button" class="mini-tool-btn danger" title="Hapus Jenis Kendaraan" onclick="App.quickOpsiModal('opsi_jenis_kendaraan', 'knd-jenis', 'delete', 'required')">🗑</button>
+            </div>
+          </div>
+          <select id="knd-jenis" class="input">${jenisList.map(j => `<option value="${esc(j)}" ${k && k.Jenis === j ? 'selected' : ''}>${esc(j)}</option>`).join('')}</select>
+        </div>
         <div class="form-group"><label>Pengemudi</label><input id="knd-supir" class="input" value="${esc(k ? k.Pengemudi : '')}"></div>
         <div class="form-group"><label>Warna / Kapasitas</label><input id="knd-kap" class="input" value="${esc(k ? k.Kapasitas : '4.5 Ton')}" placeholder="PUTIH / 4.5 Ton"></div>
       </div>
@@ -4262,31 +5354,73 @@
     renderCurrentView();
   }
 
-  function openPengingatModal(kndId) {
+  function openPengingatModal(kndId, pengingatId) {
     const list = Store.data.kendaraan || [];
-    openModal('Buat Pengingat Pajak STNK / KIR / Servis', `
-      <div class="form-group"><label>Armada Kendaraan</label><select id="png-knd" class="input">${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === kndId ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}</select></div>
-      <div class="form-row">
-        <div class="form-group"><label>Jenis</label><select id="png-jenis" class="input"><option>Pajak STNK</option><option>Uji KIR</option><option>Servis &amp; Oli</option></select></div>
-        <div class="form-group"><label>Tanggal Jatuh Tempo *</label><input id="png-tempo" type="date" class="input" value="${todayStr()}"></div>
+    const existing = pengingatId ? (Store.data.jadwalPengingat || []).find(j => j.ID === pengingatId) : null;
+    const resolved = existing ? resolveKendaraanForJadwal(existing) : null;
+    const selectedKndId = (existing && resolved && resolved.matched ? resolved.id : '') || kndId || (list[0] && list[0].ID) || '';
+
+    openModal(existing ? 'Ubah / Hubungkan Jadwal Pengingat' : 'Buat Pengingat Pajak STNK / KIR / Servis', `
+      <div class="form-group">
+        <label>Armada Kendaraan *</label>
+        <select id="png-knd" class="input">
+          ${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === selectedKndId ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}
+        </select>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Judul Pengingat *</label><input id="png-judul" class="input" value="Pajak Tahunan STNK"></div>
-        <div class="form-group"><label>Estimasi Biaya (Rp)</label><input id="png-est" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="1.500.000"></div>
+        <div class="form-group">
+          <label>Jenis</label>
+          <select id="png-jenis" class="input">
+            ${['Pajak STNK', 'Uji KIR', 'Servis & Oli'].map(jn => `<option value="${esc(jn)}" ${existing && existing.Jenis === jn ? 'selected' : ''}>${esc(jn)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group"><label>Tanggal Jatuh Tempo *</label><input id="png-tempo" type="date" class="input" value="${esc(existing ? String(existing.JatuhTempo || '').slice(0, 10) : todayStr())}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Judul Pengingat *</label><input id="png-judul" class="input" value="${esc(existing ? existing.Judul : 'Pajak Tahunan STNK')}"></div>
+        <div class="form-group"><label>Estimasi Biaya (Rp)</label><input id="png-est" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${existing ? (toNum(existing.Estimasi) ? fmtRibuan(existing.Estimasi) : '0') : '1.500.000'}"></div>
       </div>
     `, `
+      ${existing ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusPengingat('${esc(existing.ID)}')">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitPengingat()">Simpan Jadwal</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitPengingat('${existing ? esc(existing.ID) : ''}')">Simpan Jadwal</button>
     `);
   }
 
-  async function submitPengingat() {
+  async function submitPengingat(existingId) {
     const Judul = $('png-judul').value.trim();
-    if (!Judul) return;
-    const row = { ID: 'PNG-' + Date.now(), KendaraanID: $('png-knd').value, Jenis: $('png-jenis').value, Judul, JatuhTempo: $('png-tempo').value, TanggalPengingat: $('png-tempo').value, Estimasi: toNum($('png-est').value), Status: 'Aktif' };
+    const KendaraanID = $('png-knd').value;
+    if (!Judul || !KendaraanID) { toast('Pilih kendaraan dan isi judul pengingat.', 'warning'); return; }
+    const kndObj = (Store.data.kendaraan || []).find(k => k.ID === KendaraanID);
+    const row = {
+      ID: existingId || ('PNG-' + Date.now()),
+      KendaraanID,
+      NamaKendaraan: kndObj ? kndObj.Nama : '',
+      Jenis: $('png-jenis').value,
+      Judul,
+      JatuhTempo: $('png-tempo').value,
+      TanggalPengingat: $('png-tempo').value,
+      Estimasi: toNum($('png-est').value),
+      Status: 'Aktif'
+    };
     closeModal();
-    await Store.enqueueOrSend('pengingat.simpan', row, (snap) => { snap.jadwalPengingat.push(row); });
-    toast('Jadwal pengingat disimpan.', 'success');
+    await Store.enqueueOrSend('pengingat.simpan', row, (snap) => {
+      snap.jadwalPengingat = snap.jadwalPengingat || [];
+      const idx = snap.jadwalPengingat.findIndex(x => x.ID === row.ID);
+      if (idx > -1) snap.jadwalPengingat[idx] = row;
+      else snap.jadwalPengingat.push(row);
+    });
+    toast(existingId ? 'Jadwal pengingat diperbarui.' : 'Jadwal pengingat disimpan.', 'success');
+    renderCurrentView();
+  }
+
+  async function hapusPengingat(id) {
+    const j = (Store.data.jadwalPengingat || []).find(x => x.ID === id);
+    if (!j || !confirm(`Hapus jadwal pengingat "${j.Judul}" (${fmtDate(j.JatuhTempo)})?`)) return;
+    await Store.enqueueOrSend('pengingat.hapus', { ID: id }, (snap) => {
+      snap.jadwalPengingat = (snap.jadwalPengingat || []).filter(x => x.ID !== id);
+    });
+    toast('Jadwal pengingat dihapus.', 'info');
     renderCurrentView();
   }
 
@@ -4587,6 +5721,221 @@
     };
     const sampleDetails = [{ Nama: 'Semen Gresik PCC 50kg (Tes Cetak)', Qty: 1, Satuan: 'Sak', HargaSatuan: 65000, Diskon: 0, Subtotal: 65000 }];
     Printer.printBrowser(Printer.mapTransaksiToStruk(sampleTx, sampleDetails, s), prefs);
+  }
+
+  // ========================================================================
+  // EDITOR LAYOUT STRUK & DOKUMEN (/gas-doc-engine + /gas-struk-resi-printer)
+  // ========================================================================
+  const DOC_TEMPLATE_META = [
+    {
+      kode: 'STRUK_UTAMA',
+      nama: 'Struk Kasir Thermal',
+      lebar: '58mm / 80mm',
+      chips: ['[C]', '[B]', '[2]', '[LR]Kiri||Kanan', '[-]', '[BOX]', '[QR]{{URL_VERIFIKASI}}', '{{TOKO_NAMA}}', '{{NOTA}}', '{{PELANGGAN}}', '{{#ITEM}}', '{{/ITEM}}', '{{TOTAL|rp}}', '{{CATATAN_KAKI}}']
+    },
+    {
+      kode: 'SURAT_JALAN',
+      nama: 'Surat Jalan 80mm',
+      lebar: '80mm',
+      chips: ['[C]', '[B]', '[2]', '[LR]Kiri||Kanan', '[-]', '[BOX]SURAT JALAN', '[QR]{{URL_VERIFIKASI}}', '{{PELANGGAN}}', '{{PELANGGAN_ALAMAT}}', '{{TOTAL_JENIS|angka}}', '{{TOTAL_QTY|angka}}', '{{#ITEM}}', '{{/ITEM}}']
+    },
+    {
+      kode: 'KWITANSI_PIUTANG',
+      nama: 'Kwitansi Piutang 80mm',
+      lebar: '80mm',
+      chips: ['[C]', '[B]', '[2]', '[LR]Kiri||Kanan', '[-]', '[QR]{{URL_VERIFIKASI}}', '{{NOMOR}}', '{{NO_NOTA}}', '{{PELANGGAN}}', '{{BAYAR_SAAT_INI|rp}}', '{{TOTAL_DIBAYAR|rp}}', '{{TOTAL_DIBAYAR|terbilang:rupiah}}', '{{SISA_PIUTANG|rp}}']
+    },
+    {
+      kode: 'DOKUMEN_A5',
+      nama: 'Dokumen Resmi A5 (HTML)',
+      lebar: 'A5',
+      chips: ['{{TOKO_NAMA}}', '{{TOKO_ALAMAT}}', '{{JUDUL}}', '{{NOMOR}}', '{{TANGGAL}}', '{{SUBJEK}}', '{{KETERANGAN}}', '{{NOMINAL|rp}}', '{{NOMINAL|terbilang:rupiah}}', '{{METODE}}', '{{OLEH}}', '{{QR_IMG}}']
+    }
+  ];
+
+  function buildSampleDataForTemplate(kode) {
+    const s = Object.assign({}, (Store.data && Store.data.pengaturan) || {});
+    const sampleTx = {
+      No: 'INV/2026/12/0142', Tanggal: todayStr() + 'T10:24:00',
+      Kasir: (Store.session && Store.session.user && Store.session.user.Nama) || 'Admin Toko',
+      Pelanggan: 'CV Bangun Mandiri',
+      Subtotal: 2450000, Diskon: 50000, PPNPersen: 0, PPN: 0, Ongkir: 100000,
+      Total: 2500000, Bayar: 2500000, Kembalian: 0, Metode: 'Transfer', Status: 'Selesai',
+      Catatan: 'Kirim ke proyek Blok C4', qrToken: 'INV-2026-0142.SAMPLEHMAC'
+    };
+    const sampleDetails = [
+      { Nama: 'Semen Gresik PCC 50kg', Qty: 10, Satuan: 'Sak', HargaSatuan: 65000, Diskon: 0, Subtotal: 650000 },
+      { Nama: 'Besi Beton 10mm SNI', Qty: 25, Satuan: 'Batang', HargaSatuan: 72000, Diskon: 0, Subtotal: 1800000 }
+    ];
+    const samplePlg = { Nama: 'CV Bangun Mandiri', Alamat: 'Kawasan Jababeka Blok C4, Cikarang', WhatsApp: '081399003344' };
+    const sampleKw = {
+      tokoNama: s.toko_nama || 'TB. Kian Jaya',
+      tokoAlamat: s.toko_alamat || 'Jl. Raya Industri No. 88',
+      tokoWa: s.toko_wa || '0812-8899-4455',
+      judul: 'KWITANSI PELUNASAN PIUTANG',
+      nomor: 'KW-2026-008812',
+      noNota: 'INV/2026/12/0142',
+      tanggal: fmtDate(todayStr()),
+      subjek: 'CV Bangun Mandiri',
+      totalTagihan: 3825000,
+      bayarSaatIni: 1500000,
+      nominal: 2500000,
+      sisa: 1325000,
+      keterangan: 'Pembayaran Cicilan ke-2 Nota INV/2026/12/0142',
+      metode: 'Transfer BCA',
+      qrToken: 'KW-2026-008812.SAMPLEQR',
+      oleh: sampleTx.Kasir
+    };
+    if (kode === 'SURAT_JALAN') return Printer.mapTransaksiToSuratJalan(sampleTx, sampleDetails, s, samplePlg);
+    if (kode === 'KWITANSI_PIUTANG') return Printer.mapKwitansiToThermal80(sampleKw, s);
+    if (kode === 'DOKUMEN_A5') return sampleKw;
+    return Printer.mapTransaksiToStruk(sampleTx, sampleDetails, s);
+  }
+
+  function openTemplateEditorModal(kode) {
+    const activeKode = kode || UI.tplEditorCode || 'STRUK_UTAMA';
+    UI.tplEditorCode = activeKode;
+    const meta = DOC_TEMPLATE_META.find(m => m.kode === activeKode) || DOC_TEMPLATE_META[0];
+    const currentTpl = Printer.resolveActiveTemplate(meta.kode);
+
+    openModal('Editor Layout Struk & Dokumen (Doc Engine)', `
+      <div class="tab-bar" style="margin-bottom:12px;">
+        ${DOC_TEMPLATE_META.map(m => `
+          <button type="button" class="tab-btn ${m.kode === meta.kode ? 'active' : ''}" onclick="App.switchTemplateEditorTab('${m.kode}')">${esc(m.nama)}</button>
+        `).join('')}
+      </div>
+
+      <div class="tpl-editor-grid">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+            <label style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">Kode Template &amp; Placeholder (${esc(meta.lebar)})</label>
+            <small class="text-muted">Klik chip di bawah untuk menyisipkan</small>
+          </div>
+          <div class="tpl-chip-bar">
+            ${meta.chips.map(ch => `<button type="button" class="tpl-chip" onclick="App.insertTemplateToken('${esc(ch)}')">${esc(ch)}</button>`).join('')}
+            <button type="button" class="tpl-chip" onclick="App.insertTemplateToken('|rp')">|rp</button>
+            <button type="button" class="tpl-chip" onclick="App.insertTemplateToken('|angka')">|angka</button>
+            <button type="button" class="tpl-chip" onclick="App.insertTemplateToken('|kapital')">|kapital</button>
+          </div>
+          <textarea id="tpl-editor-text" class="input" style="min-height:320px;font-family:var(--font-mono);font-size:12.5px;line-height:1.5;" oninput="App.updateTemplateEditorPreview()">${esc(currentTpl)}</textarea>
+          <div style="margin-top:8px;font-size:12px;color:var(--text-muted);">
+            <b>Placeholder Terpindai:</b> <span id="tpl-scanned-tags"></span>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">Pratinjau Langsung (Live Preview)</label>
+            <span class="badge badge-info">${esc(meta.lebar)}</span>
+          </div>
+          <div id="tpl-live-preview-box"></div>
+        </div>
+      </div>
+    `, `
+      <button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.resetTemplateEditor()">↺ Reset Layout Bawaan</button>
+      <button type="button" class="btn" onclick="App.tesCetakTemplateEditor()">🖨 Tes Cetak</button>
+      <button type="button" class="btn" onclick="App.closeModal()">Tutup</button>
+      <button type="button" class="btn btn-primary" onclick="App.simpanTemplateEditor()">💾 Simpan Layout</button>
+    `, true);
+
+    updateTemplateEditorPreview();
+  }
+
+  function switchTemplateEditorTab(kode) {
+    UI.tplEditorCode = kode;
+    openTemplateEditorModal(kode);
+  }
+
+  function insertTemplateToken(token) {
+    const ta = $('tpl-editor-text');
+    if (!ta) return;
+    const start = ta.selectionStart || 0;
+    const end = ta.selectionEnd || 0;
+    const before = ta.value.slice(0, start);
+    const after = ta.value.slice(end);
+    ta.value = before + token + after;
+    ta.focus();
+    const pos = start + token.length;
+    try { ta.setSelectionRange(pos, pos); } catch (e) {}
+    updateTemplateEditorPreview();
+  }
+
+  function updateTemplateEditorPreview() {
+    const ta = $('tpl-editor-text');
+    const box = $('tpl-live-preview-box');
+    const tagBox = $('tpl-scanned-tags');
+    if (!ta || !box) return;
+    const kode = UI.tplEditorCode || 'STRUK_UTAMA';
+    const raw = ta.value;
+    const tags = Printer.scanPlaceholders(raw);
+    if (tagBox) {
+      tagBox.innerHTML = tags.length
+        ? tags.map(t => `<code style="margin-right:4px;padding:1px 5px;border-radius:4px;background:var(--bg-elevated);">{{${esc(t)}}}</code>`).join(' ')
+        : '<i>Tidak ada placeholder</i>';
+    }
+    const s = (Store.data && Store.data.pengaturan) || {};
+    const prefs = Object.assign({}, Printer.getDevicePrefs(s), { customTemplate: raw });
+    if (kode === 'SURAT_JALAN' || kode === 'KWITANSI_PIUTANG') prefs.kertas = '80';
+    const sample = buildSampleDataForTemplate(kode);
+    if (kode === 'DOKUMEN_A5') {
+      box.innerHTML = `<div class="a5-preview-wrap">${Printer.renderDokumenA5Html(sample, prefs)}</div>`;
+    } else {
+      box.innerHTML = `<div class="thermal-preview-stage">${Printer.renderPreviewHtml(sample, prefs)}</div>`;
+    }
+  }
+
+  async function simpanTemplateEditor() {
+    const ta = $('tpl-editor-text');
+    if (!ta || !ta.value.trim()) {
+      toast('Isi template tidak boleh kosong.', 'warning');
+      return;
+    }
+    const kode = UI.tplEditorCode || 'STRUK_UTAMA';
+    const meta = DOC_TEMPLATE_META.find(m => m.kode === kode) || DOC_TEMPLATE_META[0];
+    const isi = ta.value;
+    const row = {
+      Kode: kode,
+      Nama: meta.nama,
+      Lebar: kode === 'DOKUMEN_A5' ? 'A5' : (kode === 'STRUK_UTAMA' ? ((Store.data.pengaturan && Store.data.pengaturan.nota_kertas) || '80') : '80'),
+      IsiTemplate: isi,
+      Aktif: 'YA',
+      Versi: 1,
+      Diperbarui: new Date().toISOString().slice(0, 19)
+    };
+
+    await Store.enqueueOrSend('struk.simpanTemplate', row, (snap) => {
+      snap.strukTemplates = snap.strukTemplates || [];
+      const idx = snap.strukTemplates.findIndex(t => t.Kode === kode);
+      if (idx > -1) snap.strukTemplates[idx] = row;
+      else snap.strukTemplates.push(row);
+    });
+    toast(`Layout "${meta.nama}" berhasil disimpan!`, 'success');
+    updateLiveStrukPreview();
+  }
+
+  async function resetTemplateEditor() {
+    const kode = UI.tplEditorCode || 'STRUK_UTAMA';
+    const meta = DOC_TEMPLATE_META.find(m => m.kode === kode) || DOC_TEMPLATE_META[0];
+    if (!confirm(`Kembalikan layout "${meta.nama}" ke format bawaan pabrik?`)) return;
+    await Store.enqueueOrSend('struk.resetTemplate', { Kode: kode }, (snap) => {
+      snap.strukTemplates = (snap.strukTemplates || []).filter(t => t.Kode !== kode);
+    });
+    if ($('tpl-editor-text')) $('tpl-editor-text').value = Printer.getDefaultTemplate(kode);
+    updateTemplateEditorPreview();
+    updateLiveStrukPreview();
+    toast(`Layout "${meta.nama}" dikembalikan ke bawaan.`, 'info');
+  }
+
+  function tesCetakTemplateEditor() {
+    const ta = $('tpl-editor-text');
+    if (!ta) return;
+    const kode = UI.tplEditorCode || 'STRUK_UTAMA';
+    const s = (Store.data && Store.data.pengaturan) || {};
+    const prefs = Object.assign({}, Printer.getDevicePrefs(s), { customTemplate: ta.value });
+    if (kode === 'SURAT_JALAN' || kode === 'KWITANSI_PIUTANG') prefs.kertas = '80';
+    const sample = buildSampleDataForTemplate(kode);
+    if (kode === 'DOKUMEN_A5') Printer.printDokumenResmi(sample, prefs);
+    else Printer.printBrowser(sample, prefs);
   }
 
   async function saveSettingsForm(ev) {
@@ -4949,9 +6298,11 @@
   }
 
   function toggleMobileCart(open) {
+    const wasOpen = UI.mobileCartOpen;
     UI.mobileCartOpen = open;
     const dr = $('pos-cart-drawer');
     if (dr) dr.classList.toggle('mobile-open', open);
+    if (open && !wasOpen) armBackGuard('cart');
   }
 
   function exportBarangCsv() {
@@ -5060,7 +6411,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.5.1').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.6.0').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -5100,6 +6451,8 @@
         clearTimeout(watchdogTimer);
         $('boot-overlay').hidden = true;
         $('app-root').hidden = false;
+        UI.navHistory = [UI.page || 'beranda'];
+        armBackGuard('boot');
         renderChrome();
         renderCurrentView();
         if (Store.isOnline) {
@@ -5118,6 +6471,8 @@
         $('boot-overlay').hidden = true;
         if (res && (res.ok || res.success) && Store.data) {
           $('app-root').hidden = false;
+          UI.navHistory = [UI.page || 'beranda'];
+          armBackGuard('boot');
           renderChrome();
           renderCurrentView();
           return;
@@ -5200,7 +6555,9 @@
         $('login-root').hidden = true;
         $('app-root').hidden = false;
         $('login-pin').value = '';
-        navigateTo('beranda');
+        UI.navHistory = ['beranda'];
+        armBackGuard('login');
+        navigateTo('beranda', { _fromBack: true });
         toast(res.pesan || 'Berhasil masuk!', 'success');
       } catch (err) {
         errBox.textContent = 'Gagal terhubung ke server: ' + (err.message || err);
@@ -5209,6 +6566,38 @@
         btn.disabled = false;
         btn.textContent = 'Masuk';
       }
+    });
+
+    // Navigasi Tombol Kembali (Back) di HP: tutup modal -> tutup laci keranjang -> kembali ke menu sebelumnya (anti keluar browser!)
+    window.addEventListener('popstate', () => {
+      const h = String(window.location.hash || '');
+      if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
+      if (!Store.session || $('app-root').hidden) return;
+
+      if (!$('modal-root').hidden) {
+        closeModal();
+        armBackGuard('after-modal');
+        return;
+      }
+      if (UI.mobileCartOpen) {
+        toggleMobileCart(false);
+        armBackGuard('after-cart');
+        return;
+      }
+      if (Array.isArray(UI.navHistory) && UI.navHistory.length > 1) {
+        UI.navHistory.pop();
+        const prev = UI.navHistory[UI.navHistory.length - 1] || 'beranda';
+        navigateTo(prev, { _fromBack: true });
+        armBackGuard('after-back');
+        return;
+      }
+      if (UI.page !== 'beranda') {
+        UI.navHistory = ['beranda'];
+        navigateTo('beranda', { _fromBack: true });
+        armBackGuard('root');
+        return;
+      }
+      armBackGuard('root');
     });
 
     document.addEventListener('keydown', (e) => {
@@ -5228,7 +6617,8 @@
   }
 
   global.App = {
-    navigateTo, closeModal, setFilter, setSubTab, setPosKat,
+    navigateTo, closeModal, renderCurrentView, fmtJam, resolveKendaraanForJadwal,
+    setFilter, setSubTab, setPosKat,
     onPosSearchInput, onPosSearchKey,
     selectProdUnit, addBarangToCart, stepBarangCard, openBillSwitcherModal,
     stepCartQty, setCartQty, setCartItemDiscount, removeCartItem,
@@ -5241,21 +6631,30 @@
     openOpsiModal, opsiTambah, opsiRename, opsiHapus,
     addKonversiRow, editKonv, removeKonv, hitungHargaDariMarkup, syncMarkupFromHarga,
     handleFotoBarangFile, submitBarangForm, hapusBarang, toggleSelectBarang, toggleAllBarang,
-    openBulkBarangModal, submitBulkBarang, exportBarangCsv, exportRiwayatCsv,
+    openBulkBarangModal, refreshBulkNamePreview, removeBarangFromBulk,
+    handleBulkFotoFile, setBulkHapusFoto, resetBulkFoto, submitBulkBarang,
+    exportBarangCsv, exportRiwayatCsv,
     openPelangganModal, submitPelanggan, hapusPelanggan,
-    openStokMasukModal, submitStokMasuk, openStokKeluarModal, submitStokKeluar, openOpnameModal, submitOpname,
+    openStokMasukModal, submitStokMasuk, hapusStokMasuk,
+    openStokKeluarModal, submitStokKeluar, hapusStokKeluar,
+    openOpnameModal, submitOpname, openEditOpnameModal, submitEditOpname, hapusOpname,
     openSupplierModal, submitSupplier, hapusSupplier, openBayarHutangModal, submitBayarHutang,
+    openTitipanSupplierModal, onTitipanSupBarangSelect, submitTitipanSupplier,
+    openAksiTitipanSupplierModal, submitAksiTitipanSupplier, openRiwayatTitipanSupplierModal, hapusTitipanSupplier,
     openPengeluaranModal, submitPengeluaran, hapusPengeluaran,
-    openPiutangManualModal, submitPiutangManual, openRiwayatPiutangModal, openBayarPiutangModal, submitBayarPiutang, cetakKwitansiPiutang,
+    openPiutangManualModal, submitPiutangManual, openRiwayatPiutangModal, openBayarPiutangModal, submitBayarPiutang,
+    openKwitansiModal, setKwitansiFormat, doKwitansiAction, cetakKwitansiPiutang,
     openTitipanModal, submitTitipan, openRiwayatTitipanModal, openAmbilTitipanModal, ambilTitipan, submitAmbilTitipan,
     openTerbitTagihanModal, submitTerbitTagihan, openBayarMultiTagihanModal, submitMultiTagihan,
     verifikasiGrupTagihan, batalTagihan, cetakKwitansiTagihan,
     selectKendaraan, openKendaraanModal, submitKendaraan, hapusKendaraan, openRiwayatServisPopup,
-    openServisModal, submitServis, hapusServis, openPengingatModal, submitPengingat, selesaikanPengingat,
+    openServisModal, submitServis, hapusServis, openPengingatModal, submitPengingat, hapusPengingat, selesaikanPengingat,
     shiftAbsenMonth, openKoreksiTanggalModal, simpanKoreksiTanggal, openAbsenMassalModal, submitAbsenMassal,
     catatAbsensi, openGajiModal, onGajiKaryawanChange, submitGaji, hapusGaji,
     voidTransaksi, prosesPersetujuan,
     setPrinterPref, updateLiveStrukPreview, cetakTesStruk,
+    openTemplateEditorModal, switchTemplateEditorTab, insertTemplateToken,
+    updateTemplateEditorPreview, simpanTemplateEditor, resetTemplateEditor, tesCetakTemplateEditor,
     saveSettingsForm, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
     simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,

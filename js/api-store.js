@@ -85,6 +85,15 @@
         ]),
         opsi_alasan_keluar: JSON.stringify([
           'Rusak / Pecah Gudang', 'Pemakaian Internal Toko', 'Sampel Proyek', 'Selisih Susut', 'Kedaluwarsa'
+        ]),
+        opsi_merek: JSON.stringify([
+          'Semen Gresik', 'Tiga Roda', 'Dynamix', 'Wavin', 'Rucika', 'Trilliun', 'Dulux', 'Nippon Paint', 'Avian', 'Praxis'
+        ]),
+        opsi_tipe: JSON.stringify([
+          'PCC 50kg', 'PCC 40kg', 'AW 1/2 Inch', 'AW 3/4 Inch', 'AW 1 Inch', 'AW 3 Inch (4m)', 'D 2 Inch', 'SNI 10mm', 'SNI 12mm', '5kg', '25kg'
+        ]),
+        opsi_jenis_kendaraan: JSON.stringify([
+          'Truk Engkel', 'Pick Up', 'Dump Truck', 'Motor Kurir', 'Mobil Box'
         ])
       },
       barang: [
@@ -218,6 +227,17 @@
         { ID: 'SK-001', Tanggal: today + 'T10:00:00', Barang: 'Cat Tembok Dulux Pentalite 5kg', Satuan: 'Galon', Qty: 1, Alasan: 'Pemakaian Internal Toko', Catatan: 'Pengecatan ruang kasir', Pencatat: 'Admin Toko (Owner)' }
       ],
       stokOpname: [],
+      titipanSupplier: [
+        {
+          ID: 'TSP-001', Tanggal: today + 'T08:45:00', Supplier: 'CV Baja Mandiri Utama',
+          BarangID: 'BRG-002', Barang: 'Besi Beton Polos 10mm SNI (12m)',
+          JumlahAwal: 40, Sisa: 25, Terjual: 15, Diretur: 0,
+          Satuan: 'Batang', HargaModal: 68000, Status: 'Aktif (Sisa 25 Batang)',
+          Catatan: 'Titipan konsinyasi akhir bulan || RIWAYAT:' + JSON.stringify([
+            { tanggal: today + 'T11:00:00', tipe: 'Laku / Setor', jumlah: 15, satuan: 'Batang', sisa: 25, ket: 'Setor tahap 1', oleh: 'Admin Toko (Owner)' }
+          ])
+        }
+      ],
       pengeluaran: [
         { ID: 'EXP-001', Tanggal: today + 'T10:15:00', Kategori: 'BBM & Operasional Kirim', Keterangan: 'Solar Truk Isuzu Elf pengiriman Cikarang', Jumlah: 250000, Pencatat: 'Admin Toko (Owner)' }
       ],
