@@ -2633,7 +2633,52 @@ table.data-table {
   font-size: 13px;
 }
 
+.reminder-row-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reminder-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reminder-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reminder-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 900px) {
+  .reminder-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .reminder-row-actions {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+  }
   #app-root:not([data-page="beranda"]) .topbar {
     display: none !important;
   }

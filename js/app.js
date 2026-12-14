@@ -692,7 +692,7 @@
     const kndMap = {};
     (d.kendaraan || []).forEach(k => { kndMap[k.ID] = k; });
     const reminders = (d.jadwalPengingat || []).filter(j => j.Status === 'Aktif').slice(0, 4);
-    const recentTx = (d.transaksi || []).slice().sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || ''))).slice(0, 6);
+    const recentTx = (d.transaksi || []).filter(t => t.Status !== 'Batal').slice().sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || ''))).slice(0, 6);
 
     return `
       ${isAdmin() && pendingAcc.length > 0 ? `
@@ -1381,6 +1381,7 @@
     const q = UI.riwayatQ.toLowerCase().trim();
 
     const list = (d.transaksi || []).slice().sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || ''))).filter(t => {
+      if (UI.riwayatStatus === 'SEMUA' && t.Status === 'Batal') return false;
       if (UI.riwayatStatus !== 'SEMUA' && t.Status !== UI.riwayatStatus) return false;
       if (UI.riwayatMetode && t.Metode !== UI.riwayatMetode) return false;
       const tgl = String(t.Tanggal || '').slice(0, 10);
@@ -1428,11 +1429,11 @@
 
       <div class="chip-row" style="margin-bottom:12px;">
         ${[
-          { k: 'SEMUA', l: 'Semua (' + (d.transaksi || []).length + ')' },
+          { k: 'SEMUA', l: 'Semua (' + (d.transaksi || []).filter(t => t.Status !== 'Batal').length + ')' },
           { k: 'Selesai', l: 'Selesai' },
           { k: 'Piutang', l: 'Piutang / Tempo' },
           { k: 'Menunggu Persetujuan', l: 'Menunggu Acc' },
-          { k: 'Batal', l: 'Void / Batal' }
+          { k: 'Batal', l: 'Void / Batal (' + (d.transaksi || []).filter(t => t.Status === 'Batal').length + ')' }
         ].map(c => `<button type="button" class="chip ${UI.riwayatStatus === c.k ? 'active' : ''}" onclick="App.setFilter('riwayatStatus', '${c.k}')">${c.l}</button>`).join('')}
       </div>
 
@@ -2286,17 +2287,25 @@
             const days = Math.ceil((Date.parse(String(j.JatuhTempo || '')) - Date.now()) / 86400000);
             const cls = days <= 7 ? 'badge-danger' : (days <= 30 ? 'badge-warning' : 'badge-info');
             return `
-              <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-                <div style="min-width:0;flex:1;">
-                  <div class="fw-700">${esc(k.Nama)} <small class="text-muted">• ${esc(k.NoPolisi)}</small> ${!k.matched ? '<span class="badge badge-warning">Perlu Dihubungkan</span>' : ''}</div>
-                  <div style="font-size:12.5px;color:var(--text-secondary);">${esc(j.Jenis || 'Pengingat')} • ${esc(j.Judul)} — <b>${fmtDate(j.JatuhTempo)}</b>${toNum(j.Estimasi) > 0 ? ' • Est. ' + rp(j.Estimasi) : ''}</div>
+              <div class="reminder-row-card">
+                <div class="reminder-row-main">
+                  <div class="reminder-row-head">
+                    <span class="fw-700" style="font-size:14.5px;">${esc(k.Nama)}</span>
+                    <small class="text-muted">• ${esc(k.NoPolisi)}</small>
+                    ${!k.matched ? '<span class="badge badge-warning">Perlu Dihubungkan</span>' : ''}
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;">
+                    ${esc(j.Jenis || 'Pengingat')} • <b>${esc(j.Judul)}</b> — ${fmtDate(j.JatuhTempo)}${toNum(j.Estimasi) > 0 ? ' • Est. ' + rp(j.Estimasi) : ''}
+                  </div>
                 </div>
-                <div class="action-row-inline">
+                <div class="reminder-row-actions">
                   <span class="badge ${cls}">${isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}</span>
                   ${isAdmin() ? `
-                    <button type="button" class="btn btn-sm" onclick="App.selesaikanPengingat('${esc(j.ID)}')">✓ Selesai</button>
-                    <button type="button" class="act-icon-btn" title="Ubah / Hubungkan Kendaraan" onclick="App.openPengingatModal('', '${esc(j.ID)}')">${ICONS.edit}</button>
-                    <button type="button" class="act-icon-btn danger" title="Hapus Jadwal" onclick="App.hapusPengingat('${esc(j.ID)}')">${ICONS.trash}</button>
+                    <div class="action-row-inline">
+                      <button type="button" class="btn btn-sm" onclick="App.selesaikanPengingat('${esc(j.ID)}')">✓ Selesai</button>
+                      <button type="button" class="act-icon-btn" title="Ubah / Hubungkan Kendaraan" onclick="App.openPengingatModal('', '${esc(j.ID)}')">${ICONS.edit}</button>
+                      <button type="button" class="act-icon-btn danger" title="Hapus Jadwal" onclick="App.hapusPengingat('${esc(j.ID)}')">${ICONS.trash}</button>
+                    </div>
                   ` : ''}
                 </div>
               </div>
@@ -5704,24 +5713,34 @@
     renderCurrentView();
   }
 
-  async function hapusPengingat(id) {
+  function hapusPengingat(id) {
     const j = (Store.data.jadwalPengingat || []).find(x => x.ID === id);
-    if (!j || !confirm(`Hapus jadwal pengingat "${j.Judul}" (${fmtDate(j.JatuhTempo)})?`)) return;
-    const payload = {
-      ID: j.ID,
-      KendaraanID: j.KendaraanID || '',
-      Judul: j.Judul || '',
-      JatuhTempo: String(j.JatuhTempo || '').slice(0, 10)
-    };
-    const res = await Store.enqueueOrSend('pengingat.hapus', payload, (snap) => {
-      snap.jadwalPengingat = (snap.jadwalPengingat || []).filter(x => x.ID !== id);
+    if (!j) return;
+    const k = resolveKendaraanForJadwal(j);
+    openSubPromptModal({
+      mode: 'confirm',
+      danger: true,
+      title: 'Hapus Jadwal Pengingat',
+      message: `Hapus permanen jadwal "${j.Judul}" (${fmtDate(j.JatuhTempo)}) untuk ${k.Nama}?`,
+      confirmText: '🗑 Ya, Hapus',
+      onConfirm: async () => {
+        const payload = {
+          ID: j.ID,
+          KendaraanID: j.KendaraanID || '',
+          Judul: j.Judul || '',
+          JatuhTempo: String(j.JatuhTempo || '').slice(0, 10)
+        };
+        const res = await Store.enqueueOrSend('pengingat.hapus', payload, (snap) => {
+          snap.jadwalPengingat = (snap.jadwalPengingat || []).filter(x => x.ID !== id);
+        });
+        if (res && !(res.ok || res.success)) {
+          toast((res && res.pesan) || 'Gagal menghapus jadwal di server. Pastikan backend Apps Script sudah diperbarui & di-deploy versi baru.', 'danger');
+        } else {
+          toast('Jadwal pengingat dihapus permanen.', 'info');
+        }
+        renderCurrentView();
+      }
     });
-    if (res && !(res.ok || res.success)) {
-      toast((res && res.pesan) || 'Gagal menghapus jadwal di server. Pastikan backend Apps Script sudah diperbarui & di-deploy versi baru.', 'danger');
-    } else {
-      toast('Jadwal pengingat dihapus permanen.', 'info');
-    }
-    renderCurrentView();
   }
 
   async function selesaikanPengingat(id) {
@@ -5985,19 +6004,14 @@
     const lbl = $('void-ket-lbl');
     const inp = $('void-alasan-ket');
     if (!sel || !lbl || !inp) return;
-    const isOther = sel.value === 'Lainnya';
-    lbl.innerHTML = isOther ? 'Tulis Alasan Pembatalan *' : 'Catatan Tambahan <small class="text-muted">(Opsional)</small>';
-    if (isOther) inp.focus();
+    lbl.innerHTML = 'Catatan Tambahan <small class="text-muted">(Opsional)</small>';
+    if (sel.value === 'Lainnya') inp.focus();
   }
 
   async function submitVoidTransaksi(noTx) {
-    const selVal = ($('void-alasan-sel') && $('void-alasan-sel').value) || '';
+    const selVal = ($('void-alasan-sel') && $('void-alasan-sel').value) || 'Pembatalan transaksi';
     const extra = ($('void-alasan-ket') && $('void-alasan-ket').value.trim()) || '';
-    if (selVal === 'Lainnya' && !extra) {
-      toast('Silakan tulis alasan pembatalan terlebih dahulu.', 'warning');
-      return;
-    }
-    const alasan = selVal === 'Lainnya' ? extra : (extra ? `${selVal} — ${extra}` : selVal);
+    const alasan = selVal === 'Lainnya' ? (extra || 'Lainnya') : (extra ? `${selVal} — ${extra}` : selVal);
     closeModal();
     await Store.enqueueOrSend('transaksi.batal', { No: noTx, Alasan: alasan }, (snap) => {
       const tx = (snap.transaksi || []).find(t => String(t.No) === String(noTx));
@@ -6767,7 +6781,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.0').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.1').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
