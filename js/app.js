@@ -3250,6 +3250,7 @@
     }
 
     const bill = getActiveBill();
+    if (!bill || !bill.items || !bill.items.length) return;
     const totals = calcBillTotals(bill);
     const metode = $('co-metode').value;
     const bayar = toNum($('co-bayar').value);
@@ -3261,7 +3262,7 @@
     const now = new Date().toISOString().slice(0, 19);
     const editingNo = bill.editingNo || '';
 
-    // Mode Edit Transaksi dari Riwayat -> kirim transaksi.ubah & sinkron stok/detail/piutang!
+    // Mode Edit Transaksi dari Riwayat -> 0ms Optimistic UI + sinkronisasi latar belakang!
     if (editingNo) {
       const editPayload = {
         No: editingNo,
@@ -3281,7 +3282,7 @@
       UI.mobileCartOpen = false;
       clearActiveBill();
 
-      const resEdit = await Store.enqueueOrSend('transaksi.ubah', editPayload, (snap) => {
+      const syncEditPromise = Store.enqueueOrSend('transaksi.ubah', editPayload, (snap) => {
         const oldDetails = (snap.detailTransaksi || []).filter(dt => String(dt.No) === String(editingNo));
         oldDetails.forEach(od => {
           const b = (snap.barang || []).find(x => x.ID === od.BarangID);
@@ -3322,13 +3323,27 @@
         }
       });
 
-      if (resEdit && resEdit.data && resEdit.data.transaksi) {
-        const idx = (Store.data.transaksi || []).findIndex(t => String(t.No) === String(editingNo));
-        if (idx > -1) { Store.data.transaksi[idx] = resEdit.data.transaksi; Store.saveSnapshot(); }
-      }
-      openReceiptModal(editingNo);
-      toast('Perubahan transaksi #' + editingNo + ' berhasil disimpan!', 'success');
+      // Buka Nota INSTAN 0ms tanpa menunggu round-trip GAS!
       renderCurrentView();
+      openReceiptModal(editingNo, { syncing: !Store.isDemoMode && Store.isOnline });
+      toast('Perubahan #' + editingNo + ' siap dicetak!', 'success');
+
+      syncEditPromise.then((resEdit) => {
+        if (resEdit && resEdit.data && resEdit.data.transaksi) {
+          const idx = (Store.data.transaksi || []).findIndex(t => String(t.No) === String(editingNo));
+          if (idx > -1) {
+            Store.data.transaksi[idx] = resEdit.data.transaksi;
+            Store.saveSnapshot();
+          }
+        }
+        updateReceiptSyncState(editingNo, resEdit, editingNo);
+        if (resEdit && resEdit.ok === false && !resEdit.offlineQueued) {
+          toast('Gagal sinkron edit ke server: ' + (resEdit.pesan || resEdit.message || 'Coba muat ulang'), 'danger');
+        }
+        renderCurrentView();
+      }).catch(() => {
+        updateReceiptSyncState(editingNo, { offlineQueued: true }, editingNo);
+      });
       return;
     }
 
@@ -3367,7 +3382,7 @@
     UI.mobileCartOpen = false;
     clearActiveBill();
 
-    const res = await Store.enqueueOrSend('transaksi.simpan', payload, (snap) => {
+    const syncPromise = Store.enqueueOrSend('transaksi.simpan', payload, (snap) => {
       snap.transaksi = [txLocal].concat(snap.transaksi || []);
       payload.items.forEach(it => {
         snap.detailTransaksi.push(Object.assign({ No: noNota }, it));
@@ -3393,22 +3408,75 @@
       }
     });
 
-    if (res && res.data && res.data.transaksi) {
-      const srvTx = res.data.transaksi;
-      const idx = (Store.data.transaksi || []).findIndex(t => t.ClientID === clientId);
-      if (idx > -1) {
-        Store.data.transaksi[idx] = srvTx;
+    // Buka Nota INSTAN 0ms tanpa menunggu round-trip GAS!
+    renderCurrentView();
+    openReceiptModal(noNota, { syncing: !Store.isDemoMode && Store.isOnline });
+    toast(!Store.isOnline && !Store.isDemoMode ? 'Transaksi disimpan di antrean Offline!' : ('Nota #' + noNota + ' siap dicetak!'), 'success');
+
+    syncPromise.then((res) => {
+      let finalNo = noNota;
+      if (res && res.data && res.data.transaksi) {
+        const srvTx = res.data.transaksi;
+        finalNo = srvTx.No || noNota;
+        const idx = (Store.data.transaksi || []).findIndex(t => t.ClientID === clientId || String(t.No) === String(noNota));
+        if (idx > -1) {
+          Store.data.transaksi[idx] = srvTx;
+        }
+        if (finalNo !== noNota) {
+          (Store.data.detailTransaksi || []).forEach(dt => { if (String(dt.No) === String(noNota)) dt.No = finalNo; });
+          (Store.data.piutang || []).forEach(pt => { if (String(pt.No) === String(noNota)) pt.No = finalNo; });
+          (Store.data.titipan || []).forEach(tt => { if (String(tt.No) === String(noNota)) tt.No = finalNo; });
+        }
         Store.saveSnapshot();
       }
-      openReceiptModal(srvTx.No);
-    } else {
-      openReceiptModal(noNota);
-    }
-    toast(res && res.offlineQueued ? 'Transaksi disimpan di antrean Offline!' : 'Transaksi berhasil disimpan!', 'success');
-    renderCurrentView();
+      updateReceiptSyncState(noNota, res, finalNo);
+      if (res && res.ok === false && !res.offlineQueued) {
+        toast('Gagal sinkron transaksi ke server: ' + (res.pesan || res.message || 'Cek koneksi'), 'danger');
+      }
+      renderCurrentView();
+    }).catch(() => {
+      updateReceiptSyncState(noNota, { offlineQueued: true }, noNota);
+    });
   }
 
-  function openReceiptModal(noTx) {
+  function updateReceiptSyncState(origNo, res, finalNo) {
+    const pill = $('receipt-sync-pill');
+    if (!pill || pill.getAttribute('data-tx-no') !== String(origNo)) return;
+    const useNo = finalNo || origNo;
+    pill.setAttribute('data-tx-no', String(useNo));
+
+    if (res && res.offlineQueued) {
+      pill.style.background = 'var(--warning-bg)';
+      pill.style.borderColor = 'var(--warning-border)';
+      pill.style.color = 'var(--warning)';
+      pill.innerHTML = '⚡ Disimpan di Antrean Offline — otomatis terkirim saat internet kembali';
+    } else if (res && res.ok === false) {
+      pill.style.background = 'var(--danger-bg)';
+      pill.style.borderColor = 'var(--danger-border)';
+      pill.style.color = 'var(--danger)';
+      pill.innerHTML = '⚠ Gagal tersimpan ke server: ' + esc(res.pesan || res.message || 'Periksa koneksi');
+    } else {
+      pill.style.background = 'var(--success-bg)';
+      pill.style.borderColor = 'var(--success-border)';
+      pill.style.color = 'var(--success)';
+      const msTxt = Store.lastSyncMs ? ` (${Store.lastSyncMs} ms)` : '';
+      pill.innerHTML = '✓ Tersimpan di Google Sheets' + msTxt;
+    }
+
+    // Perbarui pratinjau QR secara senyap jika token QR resmi dari server sudah masuk
+    const stage = $('receipt-preview-stage');
+    if (stage && res && res.data && res.data.transaksi) {
+      const d = Store.data;
+      const tx = (d.transaksi || []).find(t => String(t.No) === String(useNo));
+      if (tx) {
+        const details = (d.detailTransaksi || []).filter(dt => String(dt.No) === String(useNo));
+        const prefs = Printer.getDevicePrefs(d.pengaturan);
+        stage.innerHTML = Printer.renderPreviewHtml(Printer.mapTransaksiToStruk(tx, details, d.pengaturan), prefs);
+      }
+    }
+  }
+
+  function openReceiptModal(noTx, opts) {
     const d = Store.data;
     const tx = (d.transaksi || []).find(t => String(t.No) === String(noTx));
     if (!tx) { toast('Transaksi tidak ditemukan.', 'danger'); return; }
@@ -3419,9 +3487,15 @@
 
     const plg = (d.pelanggan || []).find(p => p.Nama === tx.Pelanggan);
     const waDefault = plg ? fmtHp(plg.WhatsApp) : '';
+    const isSyncing = !!(opts && opts.syncing);
 
     openModal('Nota #' + tx.No, `
-      <div class="thermal-preview-stage" style="margin-bottom:14px;">${previewHtml}</div>
+      ${isSyncing ? `
+        <div id="receipt-sync-pill" data-tx-no="${esc(tx.No)}" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px;border-radius:10px;background:var(--primary-soft);border:1px solid var(--primary-border);color:var(--primary);font-size:12.5px;font-weight:600;margin-bottom:12px;">
+          ⏳ Menyimpan ke Google Sheets di latar belakang... Anda sudah bisa langsung cetak nota
+        </div>
+      ` : ''}
+      <div id="receipt-preview-stage" class="thermal-preview-stage" style="margin-bottom:14px;">${previewHtml}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;">
         <button type="button" class="btn btn-primary" onclick="App.doReceiptAction('print', '${esc(tx.No)}')">🖨 Cetak (${prefs.kertas}mm)</button>
         <button type="button" class="btn btn-success" onclick="App.doReceiptAction('wa_png', '${esc(tx.No)}', '${esc(waDefault)}')">📲 Bagikan WA PNG</button>
@@ -5184,7 +5258,7 @@
     closeModal();
     const waktu = new Date().toISOString().slice(0, 19);
     const kwLocal = 'KW-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-6);
-    const res = await Store.enqueueOrSend('piutang.bayar', { ID: id, Jumlah: jml, Metode: met, Catatan: cat }, (snap) => {
+    const syncPtgPromise = Store.enqueueOrSend('piutang.bayar', { ID: id, Jumlah: jml, Metode: met, Catatan: cat }, (snap) => {
       const p = (snap.piutang || []).find(x => x.ID === id);
       if (p) {
         const riw = parsePiutangRiwayat(p);
@@ -5196,17 +5270,20 @@
         p._lastKw = kwLocal;
       }
     });
-    toast('Pembayaran piutang berhasil dicatat!', 'success');
+    toast('Pembayaran piutang dicatat — kwitansi siap dicetak!', 'success');
     renderCurrentView();
-    if (res && res.data && res.data.noKwitansi) {
-      const pt = (Store.data.piutang || []).find(x => x.ID === id);
-      if (pt) {
-        pt._lastKw = res.data.qrToken || res.data.noKwitansi;
-        if (res.data.piutang && res.data.piutang.Riwayat) pt.Riwayat = res.data.piutang.Riwayat;
-        Store.saveSnapshot();
-      }
-    }
     cetakKwitansiPiutang(id);
+
+    syncPtgPromise.then((res) => {
+      if (res && res.data && res.data.noKwitansi) {
+        const pt = (Store.data.piutang || []).find(x => x.ID === id);
+        if (pt) {
+          pt._lastKw = res.data.qrToken || res.data.noKwitansi;
+          if (res.data.piutang && res.data.piutang.Riwayat) pt.Riwayat = res.data.piutang.Riwayat;
+          Store.saveSnapshot();
+        }
+      }
+    }).catch(() => {});
   }
 
   // ===== MODAL KWITANSI PELUNASAN PIUTANG & TAGIHAN (Pilih Thermal 80mm atau Resmi A5!) =====
