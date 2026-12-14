@@ -448,14 +448,41 @@
     return true;
   }
 
+  let _tabAnimState = { scrollLeft: null, prevIdx: -1, isPageNav: false };
+
   function centerActiveTab() {
-    requestAnimationFrame(() => {
-      document.querySelectorAll('.tab-bar .tab-btn.active').forEach(btn => {
-        const bar = btn.parentElement;
-        if (!bar) return;
-        const targetScroll = btn.offsetLeft - (bar.clientWidth / 2) + (btn.clientWidth / 2);
-        bar.scrollTo({ left: Math.max(0, targetScroll), behavior: 'smooth' });
-      });
+    const prevScroll = _tabAnimState.scrollLeft;
+    const prevIdx = _tabAnimState.prevIdx;
+    _tabAnimState.scrollLeft = null;
+    _tabAnimState.prevIdx = -1;
+
+    document.querySelectorAll('#view-container .tab-bar').forEach(bar => {
+      const btns = Array.from(bar.querySelectorAll('.tab-btn'));
+      const activeIdx = btns.findIndex(b => b.classList.contains('active'));
+      const activeBtn = activeIdx > -1 ? btns[activeIdx] : null;
+
+      // Kembalikan posisi scroll lama SEBELUM browser melukis agar tab bar tidak melompat ke kiri (0)
+      if (prevScroll !== null) {
+        bar.scrollLeft = prevScroll;
+      }
+
+      // Animasi geser halus konten sesuai arah perpindahan tab (kiri <-> kanan)
+      if (prevIdx > -1 && activeIdx > -1 && activeIdx !== prevIdx) {
+        const cls = activeIdx > prevIdx ? 'tab-panel-slide-right' : 'tab-panel-slide-left';
+        let sib = bar.nextElementSibling;
+        while (sib) {
+          sib.classList.remove('tab-panel-slide-right', 'tab-panel-slide-left');
+          sib.classList.add(cls);
+          sib = sib.nextElementSibling;
+        }
+      }
+
+      if (activeBtn) {
+        const targetScroll = Math.max(0, activeBtn.offsetLeft - (bar.clientWidth / 2) + (activeBtn.clientWidth / 2));
+        requestAnimationFrame(() => {
+          bar.scrollTo({ left: targetScroll, behavior: prevScroll !== null ? 'smooth' : 'auto' });
+        });
+      }
     });
   }
 
@@ -486,6 +513,7 @@
     if (opts.piutangTab) UI.piutangTab = opts.piutangTab;
     if (opts.settingsTab) UI.settingsTab = opts.settingsTab;
 
+    _tabAnimState.isPageNav = true;
     renderChrome();
     renderCurrentView();
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -650,6 +678,15 @@
     if (!vc || !Store.data) return;
     vc.classList.toggle('flush-pos', UI.page === 'kasir');
 
+    // Simpan posisi scroll .chip-row & .tab-bar bila tidak sedang pindah halaman utama
+    const isNav = _tabAnimState.isPageNav;
+    _tabAnimState.isPageNav = false;
+    const prevChipScroll = !isNav ? Array.from(vc.querySelectorAll('.chip-row')).map(el => el.scrollLeft) : [];
+    if (!isNav && _tabAnimState.scrollLeft === null) {
+      const curBar = vc.querySelector('.tab-bar');
+      if (curBar) _tabAnimState.scrollLeft = curBar.scrollLeft;
+    }
+
     try {
       switch (UI.page) {
         case 'beranda':     vc.innerHTML = viewBeranda(); break;
@@ -666,6 +703,16 @@
         case 'pengaturan':  vc.innerHTML = viewPengaturan(); centerActiveTab(); updateLiveStrukPreview(); break;
         case 'lainnya':     vc.innerHTML = viewPusatOperasional(); break;
         default:            vc.innerHTML = viewBeranda();
+      }
+      if (prevChipScroll.length) {
+        vc.querySelectorAll('.chip-row').forEach((el, i) => {
+          if (prevChipScroll[i] !== undefined) el.scrollLeft = prevChipScroll[i];
+        });
+      }
+      if (isNav) {
+        vc.classList.remove('view-enter-anim');
+        void vc.offsetWidth;
+        vc.classList.add('view-enter-anim');
       }
     } catch (err) {
       console.error('Render error pada halaman ' + UI.page + ':', err);
@@ -6607,6 +6654,13 @@
   }
 
   function setSubTab(key, val) {
+    if (UI[key] === val) return;
+    const bar = document.querySelector('#view-container .tab-bar');
+    if (bar) {
+      _tabAnimState.scrollLeft = bar.scrollLeft;
+      const btns = Array.from(bar.querySelectorAll('.tab-btn'));
+      _tabAnimState.prevIdx = btns.findIndex(b => b.classList.contains('active'));
+    }
     UI[key] = val;
     renderCurrentView();
   }
@@ -6781,7 +6835,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.1').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.2').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }

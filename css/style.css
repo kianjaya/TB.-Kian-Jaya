@@ -1333,7 +1333,11 @@ textarea.input {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.14s ease, box-shadow 0.2s ease;
+}
+
+.tab-btn:active {
+  transform: scale(0.96);
 }
 
 .tab-btn:hover {
@@ -1344,6 +1348,36 @@ textarea.input {
 .tab-btn.active {
   background: var(--primary);
   color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+}
+
+@keyframes tabSlideInRight {
+  from { opacity: 0.35; transform: translateX(18px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes tabSlideInLeft {
+  from { opacity: 0.35; transform: translateX(-18px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes viewEnterFade {
+  from { opacity: 0.45; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.tab-panel-slide-right {
+  animation: tabSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.tab-panel-slide-left {
+  animation: tabSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.view-enter-anim {
+  animation: viewEnterFade 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Category Chips */
