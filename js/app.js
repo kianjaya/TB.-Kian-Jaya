@@ -200,8 +200,15 @@
     try { inp.setSelectionRange(newPos, newPos); } catch (e) {}
   }
 
+  function fmtHp(hp) {
+    let s = String(hp === null || hp === undefined ? '' : hp).trim();
+    if (!s) return '';
+    if (/^8\d{7,13}$/.test(s)) s = '0' + s;
+    return s;
+  }
+
   function cleanWaLink(hp) {
-    const s = String(hp === null || hp === undefined ? '' : hp).replace(/[^\d]/g, '');
+    const s = fmtHp(hp).replace(/[^\d]/g, '');
     if (!s) return '';
     return s.startsWith('0') ? ('62' + s.slice(1)) : (s.startsWith('8') ? ('62' + s) : s);
   }
@@ -353,6 +360,68 @@
     root.innerHTML = '';
   }
 
+  // Sub-Dialog In-App Modern (menggantikan browser native prompt()/confirm() agar serasi tema & tidak menutup modal utama)
+  let _subModalConfirmCb = null;
+
+  function openSubPromptModal(opts) {
+    opts = opts || {};
+    const root = $('submodal-root');
+    if (!root) return;
+    _subModalConfirmCb = opts.onConfirm || null;
+    const isInput = opts.mode !== 'confirm';
+    const capAttr = opts.autoCap === false ? '' : 'data-cap="1"';
+
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="submodal-backdrop" id="active-submodal-backdrop">
+        <div class="submodal-box" role="dialog" aria-modal="true" aria-label="${esc(opts.title || 'Konfirmasi')}">
+          <div class="modal-head">
+            <h3 style="font-size:15.5px;">${esc(opts.title || 'Konfirmasi')}</h3>
+            <button type="button" class="icon-btn" onclick="App.closeSubModal()" aria-label="Tutup">✕</button>
+          </div>
+          <div class="modal-body">
+            ${opts.message ? `<p style="margin-top:0;font-size:13.5px;color:var(--text-secondary);">${esc(opts.message)}</p>` : ''}
+            ${isInput ? `
+              <div class="form-group" style="margin-bottom:0;">
+                ${opts.label ? `<label for="submodal-input">${esc(opts.label)}</label>` : ''}
+                <input id="submodal-input" class="input" ${capAttr} placeholder="${esc(opts.placeholder || '')}" value="${esc(opts.value || '')}" onkeydown="if(event.key==='Enter'){event.preventDefault();App.confirmSubModal();}">
+              </div>
+            ` : ''}
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn" onclick="App.closeSubModal()">Batal</button>
+            <button type="button" class="btn ${opts.danger ? 'btn-danger' : 'btn-primary'}" onclick="App.confirmSubModal()">${esc(opts.confirmText || 'Simpan')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    $('active-submodal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'active-submodal-backdrop') closeSubModal();
+    });
+    if (isInput) {
+      setTimeout(() => {
+        const inp = $('submodal-input');
+        if (inp) { inp.focus(); inp.select(); }
+      }, 20);
+    }
+  }
+
+  function confirmSubModal() {
+    const cb = _subModalConfirmCb;
+    const inp = $('submodal-input');
+    const val = inp ? inp.value : true;
+    closeSubModal();
+    if (typeof cb === 'function') cb(val);
+  }
+
+  function closeSubModal() {
+    _subModalConfirmCb = null;
+    const root = $('submodal-root');
+    if (!root) return;
+    root.hidden = true;
+    root.innerHTML = '';
+  }
+
   function exportCsv(filename, headers, rows2d) {
     const csv = [headers].concat(rows2d).map(row =>
       row.map(v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`).join(',')
@@ -452,6 +521,7 @@
     $('topbar-shift').textContent = `${tglLabel} • ${sedangBuka ? 'Buka Toko' : 'Tutup Toko'} (${jamBuka}–${jamTutup})`;
 
     const curDef = MENU_DEFS.find(m => m.id === UI.page);
+    if ($('app-root')) $('app-root').setAttribute('data-page', UI.page);
     $('topbar-page-title').textContent = UI.page === 'lainnya' ? 'Pusat Operasional' : (curDef ? curDef.label : 'Beranda');
 
     const pill = $('sync-status-pill');
@@ -1076,6 +1146,12 @@
       <div class="pos-layout">
         <!-- ZONA KIRI: KATALOG (Kartu Bersih di Desktop • Stepper [- | 1 | +] di Mobile) -->
         <div class="pos-catalog">
+          ${bill.editingNo ? `
+            <div class="edit-tx-banner">
+              <div><b>✏️ Mode Edit Transaksi #${esc(bill.editingNo)}</b> — Ubah item, jumlah, diskon, atau metode pembayaran lalu klik <b>Simpan Perubahan</b>.</div>
+              <button type="button" class="btn btn-sm btn-danger" onclick="App.batalEditTransaksi()">✕ Batal Edit</button>
+            </div>
+          ` : ''}
           <div class="pos-mob-billbar">
             <button type="button" class="pos-mob-bill-active" onclick="App.toggleMobileCart(true)">
               <div class="fw-700" style="font-size:13.5px;">${esc(bill.label)}</div>
@@ -1383,6 +1459,7 @@
                   <td class="text-right">
                     <div class="action-row-inline">
                       <button type="button" class="btn btn-sm" onclick="App.openReceiptModal('${esc(t.No)}')">Nota</button>
+                      ${t.Status !== 'Batal' ? `<button type="button" class="act-icon-btn" title="Edit Transaksi di Kasir" onclick="App.editTransaksiDiKasir('${esc(t.No)}')">${ICONS.edit}</button>` : ''}
                       ${t.Status !== 'Batal' ? `<button type="button" class="act-icon-btn danger" title="Batalkan / Void" onclick="App.voidTransaksi('${esc(t.No)}')">${ICONS.trash}</button>` : ''}
                     </div>
                   </td>
@@ -1416,7 +1493,12 @@
                   <div>${fmtDateTime(t.Tanggal)} • ${esc(t.Kasir)} • ${esc(t.Metode)}</div>
                   ${itemsTxt ? `<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(itemsTxt)}</div>` : ''}
                 </div>
-                ${t.Status !== 'Batal' ? `<button type="button" class="act-icon-btn danger" title="Void" onclick="event.stopPropagation();App.voidTransaksi('${esc(t.No)}')">${ICONS.trash}</button>` : ''}
+                ${t.Status !== 'Batal' ? `
+                  <div class="action-row-inline">
+                    <button type="button" class="act-icon-btn" title="Edit di Kasir" onclick="event.stopPropagation();App.editTransaksiDiKasir('${esc(t.No)}')">${ICONS.edit}</button>
+                    <button type="button" class="act-icon-btn danger" title="Batalkan / Void" onclick="event.stopPropagation();App.voidTransaksi('${esc(t.No)}')">${ICONS.trash}</button>
+                  </div>
+                ` : ''}
               </div>
             </div>
           `;
@@ -1465,7 +1547,7 @@
                 ${crmList.length === 0 ? `<tr><td colspan="6" class="text-center text-muted">Klik "Sinkronkan CRM" untuk menarik data Pelanggan &amp; Supplier.</td></tr>` : crmList.map(c => `
                   <tr>
                     <td class="fw-700">${esc(c.Nama)}</td>
-                    <td class="tnum">${esc(c.NoWA || '-')}</td>
+                    <td class="tnum">${esc(fmtHp(c.NoWA) || '-')}</td>
                     <td><span class="badge badge-info">${esc(c.Segmen)}</span> <small class="text-muted">(${esc(c.Sumber)})</small></td>
                     <td><span class="badge ${c.OptOut === 'YA' ? 'badge-danger' : 'badge-success'}">${c.OptOut === 'YA' ? 'Opt-Out' : 'Aktif'}</span></td>
                     <td>${esc(c.Catatan || '-')}</td>
@@ -1493,7 +1575,7 @@
               <thead><tr><th>Nama Pelanggan</th><th>Tipe</th><th>WhatsApp</th><th>Alamat</th><th>Catatan</th><th class="text-right">Aksi</th></tr></thead>
               <tbody>
                 ${pelangganList.length === 0 ? `<tr><td colspan="6" class="text-center text-muted">Belum ada pelanggan terdaftar.</td></tr>` : pelangganList.map(p => {
-                  const waStr = String(p.WhatsApp === null || p.WhatsApp === undefined ? '' : p.WhatsApp).trim();
+                  const waStr = fmtHp(p.WhatsApp);
                   const waHref = cleanWaLink(waStr);
                   return `
                     <tr>
@@ -1790,7 +1872,7 @@
                 <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;" class="m-card-row">
                   <div style="min-width:0;">
                     <b>${esc(s.Nama)}</b>
-                    <div class="text-muted" style="font-size:12px;">${esc(s.Telepon || '-')} • ${esc(s.Alamat || '-')}${s.Catatan ? ' • ' + esc(s.Catatan) : ''}</div>
+                    <div class="text-muted" style="font-size:12px;">${esc(fmtHp(s.Telepon) || '-')} • ${esc(s.Alamat || '-')}${s.Catatan ? ' • ' + esc(s.Catatan) : ''}</div>
                   </div>
                   <div class="action-row-inline">
                     <button type="button" class="act-icon-btn" title="Ubah Supplier" onclick="App.openSupplierModal('${esc(s.ID)}')">${ICONS.edit}</button>
@@ -2503,7 +2585,7 @@
             <div class="card-head"><div><h3>Informasi Toko &amp; Nota</h3><p>Dicetak otomatis pada kepala dan kaki struk kasir.</p></div></div>
             <div class="form-group"><label>Nama Toko</label><input name="toko_nama" class="input" value="${esc(s.toko_nama || '')}" required></div>
             <div class="form-group"><label>Alamat Toko</label><textarea name="toko_alamat" class="input">${esc(s.toko_alamat || '')}</textarea></div>
-            <div class="form-group"><label>Nomor WhatsApp Toko</label><input name="toko_wa" class="input" value="${esc(s.toko_wa || '')}"></div>
+            <div class="form-group"><label>Nomor WhatsApp Toko</label><input name="toko_wa" type="tel" class="input" value="${esc(fmtHp(s.toko_wa || ''))}"></div>
             <div class="form-group"><label>Catatan Kaki Struk</label><textarea name="nota_kaki" id="inp-nota-kaki" class="input" oninput="App.updateLiveStrukPreview()">${esc(s.nota_kaki || '')}</textarea></div>
             <div class="form-row">
               <div class="form-group"><label>Riwayat dimuat awal (hari, 0 = semua)</label><input name="riwayat_hari" type="number" min="0" class="input tnum" value="${esc(s.riwayat_hari || '0')}"></div>
@@ -2597,7 +2679,7 @@
               <div class="form-group"><label>Jam Pemeriksaan (WIB)</label><input type="number" min="0" max="23" name="pengingat_jam" class="input tnum" value="${esc(s.pengingat_jam || '7')}"></div>
             </div>
             <div class="form-group"><label>Penerima Email (pisahkan koma)</label><input name="pengingat_email" class="input" value="${esc(s.pengingat_email || '')}"></div>
-            <div class="form-group"><label>Nomor WhatsApp Penerima Pengingat</label><input name="pengingat_wa" class="input" value="${esc(s.pengingat_wa || '')}"></div>
+            <div class="form-group"><label>Nomor WhatsApp Penerima Pengingat</label><input name="pengingat_wa" type="tel" class="input" value="${esc(fmtHp(s.pengingat_wa || ''))}"></div>
             <button type="submit" class="btn btn-primary">💾 Simpan Pengingat</button>
           </form>
 
@@ -2928,25 +3010,90 @@
     renderCurrentView();
   }
 
+  function editTransaksiDiKasir(noTx) {
+    const d = Store.data;
+    const tx = (d.transaksi || []).find(t => String(t.No) === String(noTx));
+    if (!tx) { toast('Transaksi tidak ditemukan.', 'danger'); return; }
+    if (tx.Status === 'Batal') { toast('Transaksi yang sudah dibatalkan tidak bisa diedit.', 'warning'); return; }
+    const details = (d.detailTransaksi || []).filter(dt => String(dt.No) === String(noTx));
+    const plg = (d.pelanggan || []).find(p => p.Nama === tx.Pelanggan);
+
+    const editBill = {
+      id: 'EDIT-' + Date.now(),
+      editingNo: tx.No,
+      editingOrigMetode: tx.Metode || 'Tunai',
+      editingOrigBayar: toNum(tx.Bayar),
+      editingOrigTempo: tx.TempoTanggal || '',
+      label: 'Edit #' + String(tx.No).slice(-4),
+      pelanggan: tx.Pelanggan || 'Umum / Walk-in',
+      waPelanggan: plg ? fmtHp(plg.WhatsApp) : '',
+      items: details.map(dt => ({
+        BarangID: dt.BarangID || '',
+        Nama: dt.Nama,
+        Satuan: dt.Satuan || 'Pcs',
+        Isi: Math.max(0.0001, toNum(dt.Isi || 1)),
+        HargaSatuan: toNum(dt.HargaSatuan),
+        Qty: toNum(dt.Qty),
+        Diskon: toNum(dt.Diskon)
+      })),
+      diskonMode: 'rp',
+      diskonInput: toNum(tx.Diskon),
+      diskonNota: toNum(tx.Diskon),
+      ppnPersen: toNum(tx.PPNPersen),
+      ongkir: toNum(tx.Ongkir),
+      catatan: tx.Catatan || ''
+    };
+
+    const existingIdx = Store.bills.findIndex(b => b.editingNo === tx.No);
+    if (existingIdx > -1) {
+      Store.bills[existingIdx] = editBill;
+      Store.activeBillIndex = existingIdx;
+    } else {
+      Store.bills.push(editBill);
+      Store.activeBillIndex = Store.bills.length - 1;
+    }
+    Store.saveBills();
+    closeModal();
+    navigateTo('kasir');
+    toast('Nota #' + tx.No + ' dimuat ke Kasir untuk diedit.', 'info');
+  }
+
+  function batalEditTransaksi() {
+    clearActiveBill();
+    toast('Mode edit transaksi dibatalkan.', 'info');
+  }
+
   function openCheckoutModal() {
     const bill = getActiveBill();
     if (!bill.items.length) return;
     const totals = calcBillTotals(bill);
+    const isEditing = !!bill.editingNo;
+
+    // Saat edit transaksi, tambahkan dulu qty lama nota ke stok sementara sebelum mengecek stok minus
+    const oldQtyByBrg = {};
+    if (isEditing) {
+      (Store.data.detailTransaksi || []).filter(dt => String(dt.No) === String(bill.editingNo)).forEach(dt => {
+        if (dt.BarangID) oldQtyByBrg[dt.BarangID] = (oldQtyByBrg[dt.BarangID] || 0) + toNum(dt.Qty) * toNum(dt.Isi || 1);
+      });
+    }
 
     const minusItems = [];
     bill.items.forEach(it => {
       const b = (Store.data.barang || []).find(x => x.ID === it.BarangID);
       if (b) {
+        const effStok = toNum(b.Stok) + (oldQtyByBrg[b.ID] || 0);
         const butuhDasar = toNum(it.Qty) * toNum(it.Isi || 1);
-        if (toNum(b.Stok) - butuhDasar < 0) {
-          minusItems.push(`${b.Nama} (Stok: ${b.Stok} ${b.Satuan}, Dijual: ${butuhDasar} ${b.Satuan})`);
+        if (effStok - butuhDasar < 0) {
+          minusItems.push(`${b.Nama} (Stok: ${effStok} ${b.Satuan}, Dijual: ${butuhDasar} ${b.Satuan})`);
         }
       }
     });
 
-    const in30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const in30 = bill.editingOrigTempo || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const initMetode = isEditing ? (bill.editingOrigMetode || 'Tunai') : 'Tunai';
+    const initBayar = isEditing ? (initMetode === 'Piutang' ? toNum(bill.editingOrigBayar) : totals.total) : totals.total;
 
-    openModal('Pembayaran Kasir — ' + bill.label, `
+    openModal(isEditing ? ('Simpan Edit Nota #' + bill.editingNo) : ('Pembayaran Kasir — ' + bill.label), `
       ${minusItems.length > 0 ? `
         <div style="padding:10px 12px;border-radius:10px;background:var(--warning-bg);border:1px solid var(--warning-border);color:var(--warning);margin-bottom:14px;font-size:13px;">
           <b>⚠ Perhatian: Stok Menjadi Minus!</b><br>
@@ -2964,16 +3111,12 @@
         <div class="form-group">
           <label>Metode Pembayaran</label>
           <select id="co-metode" class="input" onchange="App.onCheckoutMetodeChange()">
-            <option value="Tunai">Tunai (Cash)</option>
-            <option value="Transfer">Transfer Bank</option>
-            <option value="QRIS">QRIS</option>
-            <option value="Kombinasi">Kombinasi Tunai + Transfer</option>
-            <option value="Piutang">Piutang / Tempo Proyek</option>
+            ${['Tunai', 'Transfer', 'QRIS', 'Kombinasi', 'Piutang'].map(m => `<option value="${m}" ${initMetode === m ? 'selected' : ''}>${m === 'Tunai' ? 'Tunai (Cash)' : (m === 'Transfer' ? 'Transfer Bank' : (m === 'Piutang' ? 'Piutang / Tempo Proyek' : m))}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
           <label id="lbl-co-bayar">Nominal Diterima (Rp)</label>
-          <input id="co-bayar" type="text" inputmode="numeric" data-rupiah="1" class="input tnum fw-700" value="${fmtRibuan(totals.total)}" oninput="App.updateCheckoutKembalian(${totals.total})">
+          <input id="co-bayar" type="text" inputmode="numeric" data-rupiah="1" class="input tnum fw-700" value="${initBayar ? fmtRibuan(initBayar) : '0'}" oninput="App.updateCheckoutKembalian(${totals.total})">
         </div>
       </div>
 
@@ -2984,13 +3127,13 @@
         <button type="button" class="btn btn-sm" onclick="App.setQuickCash(${Math.ceil(totals.total / 100000) * 100000}, ${totals.total})">${rp(Math.ceil(totals.total / 100000) * 100000)}</button>
       </div>
 
-      <div id="co-tempo-wrap" class="form-group" hidden>
+      <div id="co-tempo-wrap" class="form-group" ${initMetode !== 'Piutang' ? 'hidden' : ''}>
         <label>Tanggal Jatuh Tempo Piutang</label>
-        <input id="co-tempo-tgl" type="date" class="input" value="${in30}">
+        <input id="co-tempo-tgl" type="date" class="input" value="${esc(in30)}">
       </div>
 
       <div id="co-kembali-box" style="padding:10px 14px;border-radius:10px;background:var(--bg-elevated);display:flex;justify-content:space-between;margin-bottom:12px;">
-        <span>Kembalian</span><b id="co-kembali-val" class="tnum text-success">Rp 0</b>
+        <span>Kembalian</span><b id="co-kembali-val" class="tnum text-success">${rp(Math.max(0, initBayar - totals.total))}</b>
       </div>
 
       <div class="form-group">
@@ -2998,13 +3141,15 @@
         <input id="co-catatan" class="input" placeholder="Misal: Kirim sore ke proyek..." value="${esc(bill.catatan || '')}">
       </div>
 
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-        <input type="checkbox" id="co-titipan" style="width:17px;height:17px;accent-color:var(--primary);">
-        <span>Tandai sebagai <b>Barang Titipan Pelanggan</b></span>
-      </label>
+      ${!isEditing ? `
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" id="co-titipan" style="width:17px;height:17px;accent-color:var(--primary);">
+          <span>Tandai sebagai <b>Barang Titipan Pelanggan</b></span>
+        </label>
+      ` : ''}
     `, `
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary btn-lg" onclick="App.submitCheckout(${minusItems.length > 0})">✓ Selesaikan &amp; Cetak Nota</button>
+      <button type="button" class="btn btn-primary btn-lg" onclick="App.submitCheckout(${minusItems.length > 0})">${isEditing ? '✓ Simpan Perubahan & Cetak Nota' : '✓ Selesaikan & Cetak Nota'}</button>
     `);
   }
 
@@ -3056,6 +3201,79 @@
     }
 
     const now = new Date().toISOString().slice(0, 19);
+    const editingNo = bill.editingNo || '';
+
+    // Mode Edit Transaksi dari Riwayat -> kirim transaksi.ubah & sinkron stok/detail/piutang!
+    if (editingNo) {
+      const editPayload = {
+        No: editingNo,
+        Pelanggan: bill.pelanggan,
+        items: bill.items.map(it => Object.assign({}, it, {
+          Subtotal: Math.max(0, Math.round(toNum(it.Qty) * toNum(it.HargaSatuan) - toNum(it.Diskon)))
+        })),
+        Diskon: totals.diskon,
+        PPNPersen: totals.ppnPersen,
+        Ongkir: totals.ongkir,
+        Metode: metode,
+        Bayar: bayar,
+        TempoTanggal: metode === 'Piutang' ? ($('co-tempo-tgl').value || todayStr()) : '',
+        Catatan: $('co-catatan').value.trim()
+      };
+      closeModal();
+      UI.mobileCartOpen = false;
+      clearActiveBill();
+
+      const resEdit = await Store.enqueueOrSend('transaksi.ubah', editPayload, (snap) => {
+        const oldDetails = (snap.detailTransaksi || []).filter(dt => String(dt.No) === String(editingNo));
+        oldDetails.forEach(od => {
+          const b = (snap.barang || []).find(x => x.ID === od.BarangID);
+          if (b) b.Stok = Number((toNum(b.Stok) + toNum(od.Qty) * toNum(od.Isi || 1)).toFixed(4));
+        });
+        snap.detailTransaksi = (snap.detailTransaksi || []).filter(dt => String(dt.No) !== String(editingNo));
+        editPayload.items.forEach(it => {
+          snap.detailTransaksi.push(Object.assign({ No: editingNo }, it));
+          const b = (snap.barang || []).find(x => x.ID === it.BarangID);
+          if (b) b.Stok = Number((toNum(b.Stok) - toNum(it.Qty) * toNum(it.Isi || 1)).toFixed(4));
+        });
+        const txTarget = (snap.transaksi || []).find(t => String(t.No) === String(editingNo));
+        const isPtg = (metode === 'Piutang') || (bayar < totals.total);
+        if (txTarget) {
+          Object.assign(txTarget, {
+            Pelanggan: editPayload.Pelanggan,
+            Subtotal: totals.subtotal, Diskon: totals.diskon, Total: totals.total,
+            Bayar: bayar, Kembalian: Math.max(0, bayar - totals.total),
+            Metode: metode, Status: isPtg ? 'Piutang' : 'Selesai',
+            Catatan: editPayload.Catatan, TempoTanggal: editPayload.TempoTanggal,
+            Ongkir: totals.ongkir, PPNPersen: totals.ppnPersen, PPN: totals.ppn
+          });
+        }
+        const ptTarget = (snap.piutang || []).find(p => String(p.No) === String(editingNo));
+        if (isPtg && totals.total > bayar) {
+          const sisaBaru = Math.max(0, totals.total - bayar);
+          if (ptTarget) {
+            Object.assign(ptTarget, { Pelanggan: editPayload.Pelanggan, Jumlah: totals.total, SudahDibayar: bayar, Sisa: sisaBaru, Status: sisaBaru <= 0 ? 'Lunas' : 'Belum Lunas', JatuhTempo: editPayload.TempoTanggal || ptTarget.JatuhTempo });
+          } else {
+            snap.piutang.unshift({
+              ID: 'PTG-' + Date.now(), No: editingNo, Pelanggan: editPayload.Pelanggan, Tanggal: now,
+              Jumlah: totals.total, SudahDibayar: bayar, Sisa: sisaBaru, JatuhTempo: editPayload.TempoTanggal || todayStr(),
+              Status: 'Belum Lunas', Riwayat: '[]', Catatan: editPayload.Catatan
+            });
+          }
+        } else if (ptTarget) {
+          Object.assign(ptTarget, { Jumlah: totals.total, SudahDibayar: totals.total, Sisa: 0, Status: 'Lunas' });
+        }
+      });
+
+      if (resEdit && resEdit.data && resEdit.data.transaksi) {
+        const idx = (Store.data.transaksi || []).findIndex(t => String(t.No) === String(editingNo));
+        if (idx > -1) { Store.data.transaksi[idx] = resEdit.data.transaksi; Store.saveSnapshot(); }
+      }
+      openReceiptModal(editingNo);
+      toast('Perubahan transaksi #' + editingNo + ' berhasil disimpan!', 'success');
+      renderCurrentView();
+      return;
+    }
+
     const tglCompact = todayStr().replace(/-/g, '');
     const urut = String(((Store.data.transaksi || []).length + 1)).padStart(4, '0');
     const noNota = 'TRX-' + tglCompact + '-' + urut;
@@ -3071,7 +3289,7 @@
       Metode: metode, Bayar: bayar,
       TempoTanggal: metode === 'Piutang' ? ($('co-tempo-tgl').value || todayStr()) : '',
       Catatan: $('co-catatan').value.trim(),
-      isTitipan: $('co-titipan').checked
+      isTitipan: !!($('co-titipan') && $('co-titipan').checked)
     };
 
     const sCfg = (Store.data && Store.data.pengaturan) || {};
@@ -3142,7 +3360,7 @@
     const previewHtml = Printer.renderPreviewHtml(strukData, prefs);
 
     const plg = (d.pelanggan || []).find(p => p.Nama === tx.Pelanggan);
-    const waDefault = plg ? String(plg.WhatsApp || '') : '';
+    const waDefault = plg ? fmtHp(plg.WhatsApp) : '';
 
     openModal('Nota #' + tx.No, `
       <div class="thermal-preview-stage" style="margin-bottom:14px;">${previewHtml}</div>
@@ -3152,8 +3370,9 @@
         <button type="button" class="btn" onclick="App.doReceiptAction('png', '${esc(tx.No)}')">⬇ Unduh PNG</button>
         <button type="button" class="btn" onclick="App.doReceiptAction('bt', '${esc(tx.No)}')">🔵 Bluetooth</button>
         <button type="button" class="btn" onclick="App.doReceiptAction('rawbt', '${esc(tx.No)}')">🤖 RawBT</button>
-        <button type="button" class="btn" onclick="App.openFonnteNotaModal('${esc(tx.No)}', '${esc(waDefault)}')">⚡ WA Fonnte</button>
+        <button type="button" class="btn" onclick="App.openFonnteNotaModal('${esc(tx.No)}', '${esc(waDefault)}')">⚡ Kirim WA</button>
         <button type="button" class="btn" onclick="App.cetakSuratJalan('${esc(tx.No)}')">📄 Surat Jalan 80mm</button>
+        ${tx.Status !== 'Batal' ? `<button type="button" class="btn" onclick="App.editTransaksiDiKasir('${esc(tx.No)}')">✏️ Edit di Kasir</button>` : ''}
       </div>
     `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`, true);
   }
@@ -3184,36 +3403,61 @@
   }
 
   function openFonnteNotaModal(noTx, waDefault) {
-    openModal('Kirim Nota Otomatis via Fonnte WA', `
+    const s = (Store.data && Store.data.pengaturan) || {};
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || window.innerWidth <= 900;
+    const hasFonnte = s.fonnte_ada === '1';
+    openModal('Kirim Nota via WhatsApp', `
       <div class="form-group">
-        <label>Nomor WhatsApp Pelanggan</label>
-        <input id="inp-wa-otomatis" class="input" placeholder="0812..." value="${esc(waDefault || '')}">
+        <label>Nomor WhatsApp Pelanggan <small class="text-muted">(Opsional — kosongkan untuk pilih kontak langsung di WA)</small></label>
+        <input id="inp-wa-otomatis" class="input" type="tel" placeholder="0812..." value="${esc(fmtHp(waDefault || ''))}">
       </div>
+      <p class="text-muted" style="font-size:12.5px;margin:0;">
+        ${isMobile
+          ? '📱 Di HP: tombol <b>Kirim Sekarang</b> membuka aplikasi WhatsApp langsung ke menu pilih kontak / obrolan tujuan.'
+          : '💻 Di Desktop: tombol <b>Kirim Sekarang</b> membuka langsung <b>WhatsApp Web</b> di browser Anda.'}
+      </p>
     `, `
       <button type="button" class="btn" onclick="App.openReceiptModal('${esc(noTx)}')">Kembali</button>
-      <button type="button" class="btn btn-primary" onclick="App.kirimNotaFonnte('${esc(noTx)}')">⚡ Kirim Sekarang</button>
+      ${hasFonnte ? `<button type="button" class="btn" onclick="App.kirimNotaFonnte('${esc(noTx)}', true)">🤖 Kirim API Fonnte</button>` : ''}
+      <button type="button" class="btn btn-primary" onclick="App.kirimNotaFonnte('${esc(noTx)}', false)">⚡ Kirim Sekarang</button>
     `);
   }
 
-  async function kirimNotaFonnte(noTx) {
-    const tujuan = $('inp-wa-otomatis').value.trim();
-    if (!tujuan) { toast('Masukkan nomor WhatsApp pelanggan.', 'warning'); return; }
+  async function kirimNotaFonnte(noTx, viaApiFonnte) {
+    const tujuan = fmtHp($('inp-wa-otomatis').value.trim());
     const tx = (Store.data.transaksi || []).find(t => String(t.No) === String(noTx));
+    if (!tx) return;
     const details = (Store.data.detailTransaksi || []).filter(d => String(d.No) === String(noTx));
     const s = Store.data.pengaturan || {};
     const prefs = Printer.getDevicePrefs(s);
-    const qrLine = prefs.showQr ? ('\n' + Printer.buildVerifyUrl(tx.qrToken || tx.No)) : '';
+    const qrLine = prefs.showQr ? ('\nVerifikasi: ' + Printer.buildVerifyUrl(tx.qrToken || tx.No)) : '';
     const pesan = `*${s.toko_nama || 'TB. Kian Jaya'}*\nNo: *${tx.No}*\nPelanggan: ${tx.Pelanggan}\n`
       + details.map(d => `- ${d.Nama} (${d.Qty} ${d.Satuan} x ${rp(d.HargaSatuan)})`).join('\n')
       + `\n*TOTAL: ${rp(tx.Total)}* (${tx.Status})${qrLine}`;
 
-    const res = await Store.callServer('wa.kirim', { tujuan, pesan, refId: noTx });
-    if (res && (res.ok || res.success)) {
-      toast('Nota berhasil dikirim otomatis via Fonnte!', 'success');
-      closeModal();
-    } else {
-      toast((res && res.pesan) || 'Gagal kirim WA. Pastikan Token Fonnte aktif.', 'danger');
+    if (viaApiFonnte) {
+      if (!tujuan) { toast('Masukkan nomor WhatsApp pelanggan untuk kirim otomatis via API Fonnte.', 'warning'); return; }
+      const res = await Store.callServer('wa.kirim', { tujuan, pesan, refId: noTx });
+      if (res && (res.ok || res.success)) {
+        toast('Nota berhasil dikirim otomatis via API Fonnte!', 'success');
+        closeModal();
+      } else {
+        toast((res && res.pesan) || 'Gagal kirim WA. Pastikan Token Fonnte aktif.', 'danger');
+      }
+      return;
     }
+
+    // Default: Desktop -> langsung WhatsApp Web; HP -> langsung buka WA menu pilih nomor / chat tujuan
+    const phone62 = cleanWaLink(tujuan);
+    const encoded = encodeURIComponent(pesan);
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || window.innerWidth <= 900;
+    const url = isMobile
+      ? (phone62 ? `https://api.whatsapp.com/send?phone=${phone62}&text=${encoded}` : `https://api.whatsapp.com/send?text=${encoded}`)
+      : (phone62 ? `https://web.whatsapp.com/send?phone=${phone62}&text=${encoded}` : `https://web.whatsapp.com/send?text=${encoded}`);
+
+    window.open(url, '_blank', 'noopener');
+    closeModal();
+    toast(isMobile ? 'Membuka WhatsApp di HP...' : 'Membuka WhatsApp Web di browser...', 'success');
   }
 
   function buildSuratJalanData(noTx) {
@@ -3314,32 +3558,51 @@
     openOpsiModal(key);
   }
 
-  async function opsiRename(key, idx) {
+  function opsiRename(key, idx) {
     const g = OPSI_GROUPS.find(x => x.key === key);
     const list = getOpsiList(key);
     const old = list[idx];
     if (old === undefined) return;
-    const raw = prompt('Ganti nama "' + old + '" menjadi:', old);
-    if (!raw || raw.trim() === old) return;
-    const baru = key === 'opsi_tipe' ? raw.trim() : capitalizeWords(raw.trim());
-    const nextList = list.map(x => x === old ? baru : x);
-    await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'rename', nilai: old, nilaiBaru: baru }, (snap) => {
-      snap.pengaturan[key] = JSON.stringify(nextList);
-      if (g && g.col) (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === old) r[g.col.field] = baru; });
+    openSubPromptModal({
+      title: 'Ganti Nama ' + (g ? g.label : 'Pilihan'),
+      label: 'Nama Baru',
+      value: old,
+      autoCap: key !== 'opsi_tipe',
+      confirmText: 'Simpan Perubahan',
+      onConfirm: async (raw) => {
+        if (!raw || !raw.trim() || raw.trim() === old) return;
+        const baru = key === 'opsi_tipe' ? raw.trim() : capitalizeWords(raw.trim());
+        const nextList = list.map(x => x === old ? baru : x);
+        await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'rename', nilai: old, nilaiBaru: baru }, (snap) => {
+          snap.pengaturan[key] = JSON.stringify(nextList);
+          if (g && g.col) (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === old) r[g.col.field] = baru; });
+        });
+        toast('Pilihan & data terkait diganti ke "' + baru + '".', 'success');
+        openOpsiModal(key);
+      }
     });
-    toast('Pilihan & data terkait diganti ke "' + baru + '".', 'success');
-    openOpsiModal(key);
   }
 
-  async function opsiHapus(key, idx) {
+  function opsiHapus(key, idx) {
+    const g = OPSI_GROUPS.find(x => x.key === key);
     const list = getOpsiList(key);
     const old = list[idx];
-    if (old === undefined || !confirm('Hapus pilihan "' + old + '"? (Data lama tidak ikut terhapus)')) return;
-    const nextList = list.filter(x => x !== old);
-    await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'delete', nilai: old }, (snap) => {
-      snap.pengaturan[key] = JSON.stringify(nextList);
+    if (old === undefined) return;
+    openSubPromptModal({
+      mode: 'confirm',
+      danger: true,
+      title: 'Hapus ' + (g ? g.label : 'Pilihan'),
+      message: `Hapus pilihan "${old}" dari dropdown? (Data lama yang sudah tersimpan tidak ikut terhapus)`,
+      confirmText: '🗑 Hapus',
+      onConfirm: async () => {
+        const nextList = list.filter(x => x !== old);
+        await Store.enqueueOrSend('pengaturan.opsi', { jenis: key, mode: 'delete', nilai: old }, (snap) => {
+          snap.pengaturan[key] = JSON.stringify(nextList);
+        });
+        toast('Pilihan "' + old + '" dihapus.', 'info');
+        openOpsiModal(key);
+      }
     });
-    openOpsiModal(key);
   }
 
   // ========================================================================
@@ -3518,8 +3781,8 @@
     UI.skuManualEdited = false;
   }
 
-  // Kelola Kategori, Satuan, Merek, Tipe, Lokasi & Jenis Kendaraan langsung di Modal (Tambah, Edit, Hapus)
-  async function quickOpsiModal(jenisKey, selectId, mode, selectMode) {
+  // Kelola Kategori, Satuan, Merek, Tipe, Lokasi & Jenis Kendaraan langsung di Modal (In-App Sub-Dialog Modern!)
+  function quickOpsiModal(jenisKey, selectId, mode, selectMode) {
     const sel = $(selectId);
     if (!sel) return;
     const g = OPSI_GROUPS.find(x => x.key === jenisKey);
@@ -3528,7 +3791,7 @@
       opsi_satuan: 'Satuan',
       opsi_merek: 'Merek',
       opsi_tipe: 'Tipe / Varian',
-      opsi_lokasi: 'Lokasi Rak/Gudang',
+      opsi_lokasi: 'Lokasi Rak / Gudang',
       opsi_jenis_kendaraan: 'Jenis Kendaraan',
       opsi_alasan_keluar: 'Alasan Stok Keluar'
     };
@@ -3538,46 +3801,73 @@
     let list = getOpsiList(jenisKey);
 
     if (mode === 'add') {
-      const baruRaw = prompt('Tambah ' + namaLabel + ' baru:', '');
-      if (!baruRaw || !baruRaw.trim()) return;
-      const baru = jenisKey === 'opsi_tipe' ? baruRaw.trim() : capitalizeWords(baruRaw.trim());
-      if (list.indexOf(baru) === -1) list.push(baru);
-      await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'add', nilai: baru }, (snap) => {
-        snap.pengaturan[jenisKey] = JSON.stringify(list);
+      openSubPromptModal({
+        title: 'Tambah ' + namaLabel + ' Baru',
+        label: 'Nama ' + namaLabel,
+        placeholder: 'Ketik ' + namaLabel.toLowerCase() + ' baru...',
+        autoCap: jenisKey !== 'opsi_tipe',
+        confirmText: '+ Tambah',
+        onConfirm: async (baruRaw) => {
+          if (!baruRaw || !baruRaw.trim()) return;
+          const baru = jenisKey === 'opsi_tipe' ? baruRaw.trim() : capitalizeWords(baruRaw.trim());
+          if (list.indexOf(baru) === -1) list.push(baru);
+          await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'add', nilai: baru }, (snap) => {
+            snap.pengaturan[jenisKey] = JSON.stringify(list);
+          });
+          const liveSel = $(selectId);
+          if (liveSel) rebuildModalSelectOptions(liveSel, list, baru, effMode, jenisKey);
+          toast(namaLabel + ' "' + baru + '" ditambahkan.', 'success');
+        }
       });
-      rebuildModalSelectOptions(sel, list, baru, effMode, jenisKey);
-      toast(namaLabel + ' "' + baru + '" ditambahkan.', 'success');
     } else if (mode === 'rename') {
       if (!currentVal || currentVal === '__CLEAR__') {
         toast('Pilih ' + namaLabel + ' pada dropdown terlebih dahulu untuk diubah.', 'warning');
         return;
       }
-      const gantiRaw = prompt('Ubah nama ' + namaLabel + ' "' + currentVal + '" menjadi:', currentVal);
-      if (!gantiRaw || !gantiRaw.trim() || gantiRaw.trim() === currentVal) return;
-      const ganti = jenisKey === 'opsi_tipe' ? gantiRaw.trim() : capitalizeWords(gantiRaw.trim());
-      list = list.map(x => x === currentVal ? ganti : x);
-      await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'rename', nilai: currentVal, nilaiBaru: ganti }, (snap) => {
-        snap.pengaturan[jenisKey] = JSON.stringify(list);
-        if (g && g.col) {
-          (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === currentVal) r[g.col.field] = ganti; });
+      openSubPromptModal({
+        title: 'Ubah Nama ' + namaLabel,
+        label: 'Nama Baru untuk "' + currentVal + '"',
+        value: currentVal,
+        autoCap: jenisKey !== 'opsi_tipe',
+        confirmText: 'Simpan',
+        onConfirm: async (gantiRaw) => {
+          if (!gantiRaw || !gantiRaw.trim() || gantiRaw.trim() === currentVal) return;
+          const ganti = jenisKey === 'opsi_tipe' ? gantiRaw.trim() : capitalizeWords(gantiRaw.trim());
+          list = list.map(x => x === currentVal ? ganti : x);
+          await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'rename', nilai: currentVal, nilaiBaru: ganti }, (snap) => {
+            snap.pengaturan[jenisKey] = JSON.stringify(list);
+            if (g && g.col) {
+              (snap[g.col.sheet] || []).forEach(r => { if (r[g.col.field] === currentVal) r[g.col.field] = ganti; });
+            }
+          });
+          const liveSel = $(selectId);
+          if (liveSel) rebuildModalSelectOptions(liveSel, list, ganti, effMode, jenisKey);
+          if ($('blk-items-list')) refreshBulkNamePreview();
+          toast(namaLabel + ' diubah ke "' + ganti + '".', 'success');
         }
       });
-      rebuildModalSelectOptions(sel, list, ganti, effMode, jenisKey);
-      if ($('blk-items-list')) refreshBulkNamePreview();
-      toast(namaLabel + ' diubah ke "' + ganti + '".', 'success');
     } else if (mode === 'delete') {
       if (!currentVal || currentVal === '__CLEAR__') {
         toast('Pilih ' + namaLabel + ' pada dropdown yang ingin dihapus.', 'warning');
         return;
       }
-      if (!confirm('Hapus ' + namaLabel + ' "' + currentVal + '" dari daftar pilihan?')) return;
-      list = list.filter(x => x !== currentVal);
-      await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'delete', nilai: currentVal }, (snap) => {
-        snap.pengaturan[jenisKey] = JSON.stringify(list);
+      openSubPromptModal({
+        mode: 'confirm',
+        danger: true,
+        title: 'Hapus ' + namaLabel,
+        message: `Hapus ${namaLabel} "${currentVal}" dari daftar pilihan?`,
+        confirmText: '🗑 Hapus',
+        onConfirm: async () => {
+          list = list.filter(x => x !== currentVal);
+          await Store.enqueueOrSend('pengaturan.opsi', { jenis: jenisKey, mode: 'delete', nilai: currentVal }, (snap) => {
+            snap.pengaturan[jenisKey] = JSON.stringify(list);
+          });
+          const fallbackVal = (effMode === 'bulk' || effMode === 'optional') ? '' : (list[0] || '');
+          const liveSel = $(selectId);
+          if (liveSel) rebuildModalSelectOptions(liveSel, list, fallbackVal, effMode, jenisKey);
+          toast(namaLabel + ' "' + currentVal + '" dihapus.', 'info');
+        }
       });
-      const fallbackVal = (effMode === 'bulk' || effMode === 'optional') ? '' : (list[0] || '');
-      rebuildModalSelectOptions(sel, list, fallbackVal, effMode, jenisKey);
-      toast(namaLabel + ' "' + currentVal + '" dihapus.', 'info');
     }
   }
 
@@ -4052,7 +4342,7 @@
     openModal(p ? 'Ubah Pelanggan' : 'Tambah Pelanggan Baru', `
       <div class="form-group"><label>Nama Lengkap / Proyek *</label><input id="plg-nama" class="input" value="${esc(p ? p.Nama : '')}" required></div>
       <div class="form-row">
-        <div class="form-group"><label>Nomor WhatsApp</label><input id="plg-wa" class="input" placeholder="0812..." value="${esc(p ? p.WhatsApp : '')}"></div>
+        <div class="form-group"><label>Nomor WhatsApp</label><input id="plg-wa" type="tel" class="input" placeholder="0812..." value="${esc(p ? fmtHp(p.WhatsApp) : '')}"></div>
         <div class="form-group"><label>Tipe Pelanggan</label><select id="plg-tipe" class="input">${['Eceran','Kontraktor','Proyek','Toko Binaan'].map(t => `<option value="${t}" ${p && p.Tipe === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       </div>
       <div class="form-group"><label>Alamat</label><input id="plg-alamat" class="input" value="${esc(p ? p.Alamat : '')}"></div>
@@ -4069,7 +4359,7 @@
     const row = {
       ID: existingId || ('PLG-' + Date.now()),
       Nama: nama,
-      WhatsApp: $('plg-wa').value.trim(),
+      WhatsApp: fmtHp($('plg-wa').value.trim()),
       Tipe: $('plg-tipe').value,
       Alamat: $('plg-alamat').value.trim(),
       Catatan: $('plg-cat').value.trim()
@@ -4414,7 +4704,7 @@
     const s = id ? (Store.data.supplier || []).find(x => x.ID === id) : null;
     openModal(s ? 'Ubah Data Supplier' : 'Tambah Supplier Baru', `
       <div class="form-group"><label>Nama Supplier *</label><input id="sup-nama" class="input" value="${esc(s ? s.Nama : '')}"></div>
-      <div class="form-group"><label>Telepon / WA</label><input id="sup-telp" class="input" value="${esc(s ? (s.Telepon || '') : '')}"></div>
+      <div class="form-group"><label>Telepon / WA</label><input id="sup-telp" type="tel" class="input" value="${esc(s ? fmtHp(s.Telepon) : '')}"></div>
       <div class="form-group"><label>Alamat</label><input id="sup-alamat" class="input" value="${esc(s ? (s.Alamat || '') : '')}"></div>
       <div class="form-group"><label>Catatan (Opsional)</label><input id="sup-cat" class="input" value="${esc(s ? (s.Catatan || '') : '')}"></div>
     `, `
@@ -4431,7 +4721,7 @@
     const row = {
       ID: existingId || ('SUP-' + Date.now()),
       Nama,
-      Telepon: $('sup-telp').value.trim(),
+      Telepon: fmtHp($('sup-telp').value.trim()),
       Alamat: $('sup-alamat').value.trim(),
       Catatan: $('sup-cat') ? $('sup-cat').value.trim() : ''
     };
@@ -5417,10 +5707,20 @@
   async function hapusPengingat(id) {
     const j = (Store.data.jadwalPengingat || []).find(x => x.ID === id);
     if (!j || !confirm(`Hapus jadwal pengingat "${j.Judul}" (${fmtDate(j.JatuhTempo)})?`)) return;
-    await Store.enqueueOrSend('pengingat.hapus', { ID: id }, (snap) => {
+    const payload = {
+      ID: j.ID,
+      KendaraanID: j.KendaraanID || '',
+      Judul: j.Judul || '',
+      JatuhTempo: String(j.JatuhTempo || '').slice(0, 10)
+    };
+    const res = await Store.enqueueOrSend('pengingat.hapus', payload, (snap) => {
       snap.jadwalPengingat = (snap.jadwalPengingat || []).filter(x => x.ID !== id);
     });
-    toast('Jadwal pengingat dihapus.', 'info');
+    if (res && !(res.ok || res.success)) {
+      toast((res && res.pesan) || 'Gagal menghapus jadwal di server. Pastikan backend Apps Script sudah diperbarui & di-deploy versi baru.', 'danger');
+    } else {
+      toast('Jadwal pengingat dihapus permanen.', 'info');
+    }
     renderCurrentView();
   }
 
@@ -5645,14 +5945,70 @@
     renderCurrentView();
   }
 
-  async function voidTransaksi(noTx) {
-    const alasan = prompt((isAdmin() ? 'Batalkan (VOID) transaksi #' : 'Ajukan pembatalan transaksi #') + noTx + '.\nMasukkan alasan:', 'Salah input item / permintaan pembeli');
-    if (!alasan) return;
+  const VOID_REASONS = [
+    'Salah input barang / jumlah',
+    'Permintaan pembatalan dari pembeli',
+    'Salah harga / diskon',
+    'Salah metode pembayaran',
+    'Transaksi ganda (duplikat)',
+    'Stok barang tidak tersedia',
+    'Lainnya'
+  ];
+
+  function voidTransaksi(noTx) {
+    const tx = (Store.data.transaksi || []).find(t => String(t.No) === String(noTx));
+    if (!tx) return;
+    openModal(isAdmin() ? ('Batalkan (VOID) Transaksi #' + tx.No) : ('Ajukan Pembatalan #' + tx.No), `
+      <div style="padding:12px 14px;border-radius:10px;background:var(--danger-bg);border:1px solid var(--danger-border);margin-bottom:14px;">
+        <div class="fw-700" style="color:var(--danger);">#${esc(tx.No)} • ${esc(tx.Pelanggan)}</div>
+        <div style="font-size:13px;margin-top:2px;">Total Nota: <b class="tnum">${rp(tx.Total)}</b> (${esc(tx.Metode)})</div>
+        <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">${isAdmin() ? 'Stok barang pada transaksi ini akan dikembalikan otomatis ke gudang.' : 'Permintaan akan dikirim ke menu Persetujuan Admin.'}</div>
+      </div>
+      <div class="form-group">
+        <label>Pilih Alasan Pembatalan *</label>
+        <select id="void-alasan-sel" class="input" onchange="App.onVoidAlasanChange()">
+          ${VOID_REASONS.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group" id="void-ket-wrap" style="margin-bottom:0;">
+        <label id="void-ket-lbl">Catatan Tambahan <small class="text-muted">(Opsional)</small></label>
+        <input id="void-alasan-ket" class="input" placeholder="Tulis keterangan tambahan bila perlu...">
+      </div>
+    `, `
+      <button type="button" class="btn" onclick="App.closeModal()">Kembali</button>
+      <button type="button" class="btn btn-danger" onclick="App.submitVoidTransaksi('${esc(tx.No)}')">${isAdmin() ? '🗑 Ya, Batalkan Transaksi' : '📨 Ajukan Pembatalan'}</button>
+    `);
+  }
+
+  function onVoidAlasanChange() {
+    const sel = $('void-alasan-sel');
+    const lbl = $('void-ket-lbl');
+    const inp = $('void-alasan-ket');
+    if (!sel || !lbl || !inp) return;
+    const isOther = sel.value === 'Lainnya';
+    lbl.innerHTML = isOther ? 'Tulis Alasan Pembatalan *' : 'Catatan Tambahan <small class="text-muted">(Opsional)</small>';
+    if (isOther) inp.focus();
+  }
+
+  async function submitVoidTransaksi(noTx) {
+    const selVal = ($('void-alasan-sel') && $('void-alasan-sel').value) || '';
+    const extra = ($('void-alasan-ket') && $('void-alasan-ket').value.trim()) || '';
+    if (selVal === 'Lainnya' && !extra) {
+      toast('Silakan tulis alasan pembatalan terlebih dahulu.', 'warning');
+      return;
+    }
+    const alasan = selVal === 'Lainnya' ? extra : (extra ? `${selVal} — ${extra}` : selVal);
+    closeModal();
     await Store.enqueueOrSend('transaksi.batal', { No: noTx, Alasan: alasan }, (snap) => {
-      const tx = (snap.transaksi || []).find(t => t.No === noTx);
+      const tx = (snap.transaksi || []).find(t => String(t.No) === String(noTx));
       if (!tx) return;
       if (isAdmin()) {
         tx.Status = 'Batal';
+        const details = (snap.detailTransaksi || []).filter(d => String(d.No) === String(noTx));
+        details.forEach(d => {
+          const b = (snap.barang || []).find(x => x.ID === d.BarangID);
+          if (b) b.Stok = Number((toNum(b.Stok) + toNum(d.Qty) * toNum(d.Isi || 1)).toFixed(4));
+        });
       } else {
         tx.Status = 'Menunggu Persetujuan';
         snap.persetujuan.push({ ID: 'ACC-' + Date.now(), Jenis: 'BATAL_TRANSAKSI', Target: noTx, DataSesudah: alasan, Pengaju: Store.session.user.Nama, Tanggal: new Date().toISOString().slice(0, 19), Status: 'Menunggu', Alasan: alasan });
@@ -6411,7 +6767,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.6.0').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.0').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -6429,6 +6785,19 @@
     Store.init();
     Store.subscribe(() => {
       if (Store.session && Store.data) renderChrome();
+    });
+
+    // Sinkronisasi Real-Time Adaptif Antar Perangkat (gas-scale-turbo2: cek sync.versi 50ms)
+    Store.startAdaptiveSync(() => {
+      if (!Store.session || !Store.data) return;
+      renderChrome();
+      const modalOpen = $('modal-root') && !$('modal-root').hidden;
+      const subOpen = $('submodal-root') && !$('submodal-root').hidden;
+      const activeTag = document.activeElement && document.activeElement.tagName;
+      const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      if (!modalOpen && !subOpen && !typing) {
+        renderCurrentView();
+      }
     });
 
     if (await checkPublicQrVerificationRoute()) {
@@ -6486,11 +6855,27 @@
   }
 
   function wireGlobalListeners() {
-    // Delegasi Global: Otomatis format titik ribuan saat mengetik di semua input [data-rupiah="1"]!
+    // Delegasi Global: Otomatis format titik ribuan [data-rupiah="1"] & Kapital Awal Kata pada semua input Nama!
+    const AUTO_CAP_IDS = {
+      'brg-nama': 1, 'plg-nama': 1, 'sup-nama': 1, 'kar-nama': 1, 'knd-nama': 1, 'knd-supir': 1,
+      'ptg-plg': 1, 'ttp-plg': 1, 'ttp-brg': 1, 'tg-plg': 1, 'ts-sup': 1, 'ts-brg': 1,
+      'opsi-new-input': 1, 'submodal-input': 1, 'blk-cari-nama': 1, 'blk-ganti-nama': 1,
+      'sm-sup': 1, 'srv-bengkel': 1
+    };
     document.addEventListener('input', (e) => {
       const t = e.target;
-      if (t && t.tagName === 'INPUT' && t.getAttribute('data-rupiah') === '1') {
+      if (!t || t.tagName !== 'INPUT') return;
+      if (t.getAttribute('data-rupiah') === '1') {
         formatRupiahInputLive(t);
+        return;
+      }
+      if (t.getAttribute('data-cap') === '1' || AUTO_CAP_IDS[t.id] || t.name === 'toko_nama') {
+        const s = t.selectionStart, en = t.selectionEnd;
+        const cap = capitalizeWords(t.value);
+        if (t.value !== cap) {
+          t.value = cap;
+          try { t.setSelectionRange(s, en); } catch (err) {}
+        }
       }
     }, true);
 
@@ -6574,6 +6959,11 @@
       if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
       if (!Store.session || $('app-root').hidden) return;
 
+      if ($('submodal-root') && !$('submodal-root').hidden) {
+        closeSubModal();
+        armBackGuard('after-submodal');
+        return;
+      }
       if (!$('modal-root').hidden) {
         closeModal();
         armBackGuard('after-modal');
@@ -6601,8 +6991,9 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('modal-root').hidden) {
-        closeModal();
+      if (e.key === 'Escape') {
+        if ($('submodal-root') && !$('submodal-root').hidden) { closeSubModal(); return; }
+        if (!$('modal-root').hidden) closeModal();
       }
       if (e.key === 'F2') {
         e.preventDefault();
@@ -6617,12 +7008,14 @@
   }
 
   global.App = {
-    navigateTo, closeModal, renderCurrentView, fmtJam, resolveKendaraanForJadwal,
+    navigateTo, closeModal, openSubPromptModal, confirmSubModal, closeSubModal,
+    renderCurrentView, fmtJam, fmtHp, resolveKendaraanForJadwal,
     setFilter, setSubTab, setPosKat,
     onPosSearchInput, onPosSearchKey,
     selectProdUnit, addBarangToCart, stepBarangCard, openBillSwitcherModal,
     stepCartQty, setCartQty, setCartItemDiscount, removeCartItem,
     setBillDiscMode, updateBillMeta, setBillCustomer, addParallelBill, switchBill, clearActiveBill, toggleMobileCart,
+    editTransaksiDiKasir, batalEditTransaksi,
     openCheckoutModal, onCheckoutMetodeChange, setQuickCash, updateCheckoutKembalian, submitCheckout,
     openReceiptModal, doReceiptAction, openFonnteNotaModal, kirimNotaFonnte, cetakSuratJalan,
     openBarangModal, onBarangNamaInput, onSkuManualInput, regenerateSkuManual,
@@ -6651,7 +7044,7 @@
     openServisModal, submitServis, hapusServis, openPengingatModal, submitPengingat, hapusPengingat, selesaikanPengingat,
     shiftAbsenMonth, openKoreksiTanggalModal, simpanKoreksiTanggal, openAbsenMassalModal, submitAbsenMassal,
     catatAbsensi, openGajiModal, onGajiKaryawanChange, submitGaji, hapusGaji,
-    voidTransaksi, prosesPersetujuan,
+    voidTransaksi, onVoidAlasanChange, submitVoidTransaksi, prosesPersetujuan,
     setPrinterPref, updateLiveStrukPreview, cetakTesStruk,
     openTemplateEditorModal, switchTemplateEditorTab, insertTemplateToken,
     updateTemplateEditorPreview, simpanTemplateEditor, resetTemplateEditor, tesCetakTemplateEditor,

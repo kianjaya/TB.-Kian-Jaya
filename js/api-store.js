@@ -300,6 +300,9 @@
     isDemoMode: false,
     lastSyncAt: null,
     lastSyncMs: 0,
+    dataVersion: '',
+    _syncTimer: null,
+    _lastActivityMs: Date.now(),
     listeners: [],
 
     init: function () {
@@ -422,7 +425,7 @@
     // TRANSPORT KE BACKEND (CORS-Safe POST / google.script.run / Demo Sandbox)
     // ----------------------------------------------------------------------
     callServer: async function (aksi, p) {
-      const isRead = /^(ping|bootstrap|doc\.verify|kwitansi\.verify|auth\.me)$/i.test(aksi);
+      const isRead = /^(ping|bootstrap|sync\.versi|doc\.verify|kwitansi\.verify|auth\.me)$/i.test(aksi);
       if (!isRead) _writeEpoch++;
 
       const dedupKey = _writeEpoch + '|' + aksi + '|' + JSON.stringify(p || {});
@@ -471,6 +474,7 @@
       const json = await res.json();
       this.lastSyncMs = json.ms || (Date.now() - t0);
       this.lastSyncAt = new Date().toISOString();
+      if (json && json.dataVer) this.dataVersion = String(json.dataVer);
       if (json && json.code === 'UNAUTH') {
         this.setSession(null);
       }
@@ -536,10 +540,53 @@
       const res = await this.callServer(aksi, { force: !!forcePaksa });
       if (res && (res.ok || res.success) && res.data) {
         this.data = res.data;
+        if (res.dataVer) this.dataVersion = String(res.dataVer);
         this.saveSnapshot();
         this.notify();
       }
       return res;
+    },
+
+    // Polling Adaptif Ringan (gas-scale-turbo2 + gas-scale-turbo §4.3):
+    // Cek sync.versi (~50ms, 0 baca Sheets) setiap 12 dtk saat aktif / 35 dtk saat diam / jeda saat tab tertutup!
+    startAdaptiveSync: function (onRemoteChanged) {
+      if (this._syncTimer || this.isDemoMode) return;
+      const markActive = () => { this._lastActivityMs = Date.now(); };
+      ['click', 'keydown', 'touchstart'].forEach(ev => {
+        try { window.addEventListener(ev, markActive, { passive: true }); } catch (e) {}
+      });
+
+      const checkNow = async () => {
+        if (!this.session || !this.isOnline || this.isDemoMode || _draining) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        try {
+          const res = await this.callServer('sync.versi', {});
+          const srvVer = (res && res.data && res.data.dataVer) || (res && res.dataVer) || '';
+          if (srvVer && this.dataVersion && srvVer !== this.dataVersion) {
+            const bootRes = await this.refreshBootstrap(false);
+            if (bootRes && (bootRes.ok || bootRes.success) && typeof onRemoteChanged === 'function') {
+              onRemoteChanged();
+            }
+          } else if (srvVer && !this.dataVersion) {
+            this.dataVersion = String(srvVer);
+          }
+        } catch (e) {}
+      };
+
+      const scheduleNext = () => {
+        const idleMs = Date.now() - this._lastActivityMs;
+        const delay = idleMs > 120000 ? 35000 : 12000;
+        this._syncTimer = setTimeout(async () => {
+          await checkNow();
+          scheduleNext();
+        }, delay);
+      };
+
+      window.addEventListener('focus', () => { markActive(); checkNow(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') { markActive(); checkNow(); }
+      });
+      scheduleNext();
     },
 
     // ----------------------------------------------------------------------
@@ -567,7 +614,11 @@
       }
 
       if (aksi === 'bootstrap' || aksi === 'sync.paksa') {
-        return { ok: true, success: true, data: d, pesan: 'Data dimuat.' };
+        return { ok: true, success: true, data: d, dataVer: 'DEMO', pesan: 'Data dimuat.' };
+      }
+
+      if (aksi === 'sync.versi') {
+        return { ok: true, success: true, data: { dataVer: 'DEMO', serverTime: now }, dataVer: 'DEMO' };
       }
 
       if (aksi === 'doc.verify' || aksi === 'kwitansi.verify') {

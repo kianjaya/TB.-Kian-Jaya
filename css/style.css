@@ -2593,6 +2593,56 @@ table.data-table {
 }
 
 /* --------------------------------------------------------------------------
+   v2.7.0: SUB-MODAL IN-APP (PENGGANTI PROMPT BROWSER), TOPBAR MOBILE BERANDA
+           SAJA, & BANNER EDIT TRANSAKSI KASIR
+   -------------------------------------------------------------------------- */
+.submodal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.submodal-box {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  animation: modalPop 0.16s ease-out;
+}
+
+.edit-tx-banner {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  #app-root:not([data-page="beranda"]) .topbar {
+    display: none !important;
+  }
+  #app-root:not([data-page="beranda"]) .view-container {
+    padding-top: 12px;
+  }
+}
+
+/* --------------------------------------------------------------------------
    THERMAL RECEIPT & DOCUMENT PRINT ENGINE
    -------------------------------------------------------------------------- */
 #print-area {
