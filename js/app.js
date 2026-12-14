@@ -2915,17 +2915,39 @@
             <button type="submit" class="btn btn-primary">💾 Simpan Pengingat</button>
           </form>
 
-          <div class="card">
-            <div class="card-head">
-              <div><h3>Token API Rahasia (Fonnte WA)</h3><p>Tersimpan aman di Script Properties server.</p></div>
-              <span class="badge ${s.fonnte_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.fonnte_ada === '1' ? 'Terpasang' : 'Kosong'}</span>
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="card">
+              <div class="card-head">
+                <div><h3>Token API Rahasia (Fonnte WA)</h3><p>Tersimpan aman di Script Properties server.</p></div>
+                <span class="badge ${s.fonnte_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.fonnte_ada === '1' ? 'Terpasang' : 'Kosong'}</span>
+              </div>
+              ${s.fonnte_mask ? `<div style="padding:10px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:12px;font-family:var(--font-mono);font-size:13px;">Token: <b>${esc(s.fonnte_mask)}</b></div>` : ''}
+              <div class="form-group"><label>Token Fonnte Baru</label><input id="inp-fonnte-token" type="password" class="input" placeholder="Tempel token API Fonnte..." autocomplete="off"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" onclick="App.simpanTokenFonnte()">🔐 Simpan Token</button>
+                <button type="button" class="btn" onclick="App.tesKirimFonnte()">📲 WA Uji</button>
+                ${s.fonnte_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusTokenFonnte()">Hapus</button>` : ''}
+              </div>
             </div>
-            ${s.fonnte_mask ? `<div style="padding:10px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:12px;font-family:var(--font-mono);font-size:13px;">Token: <b>${esc(s.fonnte_mask)}</b></div>` : ''}
-            <div class="form-group"><label>Token Fonnte Baru</label><input id="inp-fonnte-token" type="password" class="input" placeholder="Tempel token API Fonnte..." autocomplete="off"></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" onclick="App.simpanTokenFonnte()">🔐 Simpan Token</button>
-              <button type="button" class="btn" onclick="App.tesKirimFonnte()">📲 WA Uji</button>
-              ${s.fonnte_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusTokenFonnte()">Hapus</button>` : ''}
+
+            <div class="card">
+              <div class="card-head">
+                <div><h3>Sign in with Google (Google OAuth)</h3><p>Izinkan Admin &amp; Karyawan terdaftar masuk 1-klik dengan akun Google.</p></div>
+                <span class="badge ${s.google_oauth_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.google_oauth_ada === '1' ? 'Aktif' : 'Nonaktif'}</span>
+              </div>
+              ${s.google_client_id ? `<div style="padding:9px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:10px;font-family:var(--font-mono);font-size:12px;word-break:break-all;">Client ID: <b>${esc(s.google_client_id)}</b></div>` : ''}
+              <div class="form-group">
+                <label>Google OAuth Client ID (Web Application)</label>
+                <input id="inp-google-client-id" type="text" class="input" placeholder="1234567890-xxxx.apps.googleusercontent.com" value="${esc(s.google_client_id || '')}" autocomplete="off">
+              </div>
+              <div style="padding:9px 11px;border-radius:8px;background:var(--bg-elevated);font-size:12px;color:var(--text-secondary);margin-bottom:12px;line-height:1.5;">
+                Di Google Cloud Console → <b>Credentials → OAuth 2.0 Client ID (Web)</b>, tambahkan domain ini ke <b>Authorized JavaScript origins</b>:<br>
+                <code style="font-family:var(--font-mono);color:var(--primary);">${esc(window.location.origin)}</code>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" onclick="App.simpanGoogleClientId()">🔐 Simpan Client ID</button>
+                ${s.google_oauth_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusGoogleClientId()">Hapus</button>` : ''}
+              </div>
             </div>
           </div>
         </div>
@@ -6868,6 +6890,137 @@
     renderCurrentView();
   }
 
+  async function simpanGoogleClientId() {
+    const cid = ($('inp-google-client-id') && $('inp-google-client-id').value.trim()) || '';
+    if (!cid) { toast('Masukkan Google OAuth Client ID terlebih dahulu.', 'warning'); return; }
+    const res = await Store.callServer('auth.googleConfig', { clientId: cid });
+    if (res && (res.ok || res.success)) {
+      Store.data.pengaturan.google_oauth_ada = '1';
+      Store.data.pengaturan.google_client_id = cid;
+      Store.saveSnapshot();
+      try { localStorage.setItem('tb_kasirku_google_cid', cid); } catch (e) {}
+      toast('Google OAuth Client ID tersimpan! Tombol Masuk dengan Google kini aktif di halaman Login.', 'success');
+      renderCurrentView();
+    } else {
+      toast((res && res.pesan) || 'Gagal menyimpan Google Client ID.', 'danger');
+    }
+  }
+
+  async function hapusGoogleClientId() {
+    openSubPromptModal({
+      mode: 'confirm',
+      danger: true,
+      title: 'Nonaktifkan Sign in with Google',
+      message: 'Hapus Google OAuth Client ID dari Script Properties? Login tetap bisa menggunakan Email + PIN.',
+      confirmText: '🗑 Hapus',
+      onConfirm: async () => {
+        await Store.callServer('auth.googleConfig', { hapus: true });
+        Store.data.pengaturan.google_oauth_ada = '0';
+        Store.data.pengaturan.google_client_id = '';
+        Store.saveSnapshot();
+        try { localStorage.removeItem('tb_kasirku_google_cid'); } catch (e) {}
+        toast('Sign in with Google dinonaktifkan.', 'info');
+        renderCurrentView();
+      }
+    });
+  }
+
+  // Sign in with Google (Google Identity Services — lazy loaded hanya bila GOOGLE_CLIENT_ID terpasang)
+  let _gsiScriptPromise = null;
+  function loadGsiScript() {
+    if (global.google && global.google.accounts && global.google.accounts.id) return Promise.resolve();
+    if (_gsiScriptPromise) return _gsiScriptPromise;
+    _gsiScriptPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.defer = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('Gagal memuat Google Identity Services'));
+      document.head.appendChild(s);
+    });
+    return _gsiScriptPromise;
+  }
+
+  async function handleGoogleCredential(response) {
+    const errBox = $('login-error');
+    const btn = $('btn-login-submit');
+    if (errBox) errBox.hidden = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Memverifikasi akun Google...'; }
+    try {
+      const res = await Store.callServer('auth.google', { credential: response && response.credential });
+      if (!res || !(res.ok || res.success)) {
+        if (errBox) {
+          errBox.textContent = (res && res.pesan) || 'Login Google gagal.';
+          errBox.hidden = false;
+        }
+        return;
+      }
+      Store.setSession(res.data);
+      await Store.refreshBootstrap(false);
+      $('login-root').hidden = true;
+      $('app-root').hidden = false;
+      $('login-pin').value = '';
+      UI.navHistory = ['beranda'];
+      seedRootBackGuard('beranda');
+      navigateTo('beranda', { _fromBack: true });
+      toast(res.pesan || 'Berhasil masuk dengan Google!', 'success');
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = 'Gagal verifikasi Google: ' + (err.message || err);
+        errBox.hidden = false;
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Masuk'; }
+    }
+  }
+
+  async function initGoogleSignIn() {
+    const wrap = $('google-signin-wrap');
+    const btnBox = $('google-signin-btn');
+    if (!wrap || !btnBox || Store.isDemoMode) return;
+
+    const mountBtn = async (cid) => {
+      if (!cid) { wrap.hidden = true; return; }
+      wrap.hidden = false;
+      try {
+        await loadGsiScript();
+        if (!global.google || !global.google.accounts || !global.google.accounts.id) return;
+        btnBox.innerHTML = '';
+        global.google.accounts.id.initialize({
+          client_id: cid,
+          callback: handleGoogleCredential,
+          auto_select: false
+        });
+        global.google.accounts.id.renderButton(btnBox, {
+          theme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'filled_black' : 'outline',
+          size: 'large',
+          shape: 'pill',
+          text: 'signin_with',
+          width: Math.min(340, Math.max(240, (wrap.clientWidth || 320)))
+        });
+      } catch (e) {}
+    };
+
+    let cachedCid = '';
+    try { cachedCid = localStorage.getItem('tb_kasirku_google_cid') || ''; } catch (e) {}
+    if (cachedCid) mountBtn(cachedCid);
+
+    if (Store.isOnline) {
+      try {
+        const res = await Store.callServer('auth.config', {});
+        const srvCid = (res && res.data && res.data.googleClientId) ? String(res.data.googleClientId).trim() : '';
+        try {
+          if (srvCid) localStorage.setItem('tb_kasirku_google_cid', srvCid);
+          else localStorage.removeItem('tb_kasirku_google_cid');
+        } catch (e) {}
+        if (srvCid !== cachedCid || (srvCid && !btnBox.innerHTML)) {
+          await mountBtn(srvCid);
+        }
+      } catch (e) {}
+    }
+  }
+
   async function tesKirimFonnte() {
     const tujuan = prompt('Masukkan nomor WhatsApp tujuan tes:', Store.data.pengaturan.pengingat_wa || Store.data.pengaturan.toko_wa || '');
     if (!tujuan) return;
@@ -7202,6 +7355,7 @@
     Store.setSession(null);
     $('app-root').hidden = true;
     $('login-root').hidden = false;
+    initGoogleSignIn();
   }
 
   async function checkPublicQrVerificationRoute() {
@@ -7270,7 +7424,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.9').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.8.0').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7357,6 +7511,7 @@
     clearTimeout(watchdogTimer);
     $('boot-overlay').hidden = true;
     $('login-root').hidden = false;
+    initGoogleSignIn();
   }
 
   function wireGlobalListeners() {
@@ -7550,7 +7705,7 @@
     openTemplateEditorModal, switchTemplateEditorTab, insertTemplateToken,
     updateTemplateEditorPreview, simpanTemplateEditor, resetTemplateEditor, tesCetakTemplateEditor,
     saveSettingsForm, savePengingatForm, togglePengingatChannel, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
-    simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte,
+    simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte, simpanGoogleClientId, hapusGoogleClientId,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,
     ubahModeBackup, cadangkanSekarang, openGantiPinModal, submitGantiPin,
     syncCrm, toggleCrmOptOut, openBlastWaModal, submitBlastWa,

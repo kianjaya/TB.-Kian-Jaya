@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap">
-  <link rel="stylesheet" href="./css/style.css?v=2.7.9">
+  <link rel="stylesheet" href="./css/style.css?v=2.8.0">
 </head>
 <body>
   <!-- Boot Watchdog Overlay (PRD 5.14: Tampil tombol darurat bila macet > 20 detik) -->
@@ -64,6 +64,11 @@
         <div id="login-error" class="badge badge-danger" hidden style="width:100%;justify-content:center;padding:8px;margin-bottom:12px;"></div>
         <button type="submit" id="btn-login-submit" class="btn btn-primary btn-lg btn-block">Masuk</button>
       </form>
+
+      <div id="google-signin-wrap" class="google-signin-wrap" hidden>
+        <div class="login-divider"><span>atau masuk dengan Google</span></div>
+        <div id="google-signin-btn" style="display:flex;justify-content:center;min-height:42px;"></div>
+      </div>
 
       <div id="demo-login-helper" class="login-foot" hidden>
         <small class="text-muted">Mode Pratinjau Lokal Aktif (<code>GAS_URL</code> belum diisi):</small>
@@ -177,10 +182,10 @@
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="./js/config.js?v=2.7.9"></script>
-  <script src="./js/qr-hmac.js?v=2.7.9"></script>
-  <script src="./js/struk-printer.js?v=2.7.9"></script>
-  <script src="./js/api-store.js?v=2.7.9"></script>
-  <script src="./js/app.js?v=2.7.9"></script>
+  <script src="./js/config.js?v=2.8.0"></script>
+  <script src="./js/qr-hmac.js?v=2.8.0"></script>
+  <script src="./js/struk-printer.js?v=2.8.0"></script>
+  <script src="./js/api-store.js?v=2.8.0"></script>
+  <script src="./js/app.js?v=2.8.0"></script>
 </body>
 </html>

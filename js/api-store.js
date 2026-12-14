@@ -598,6 +598,10 @@
       const now = new Date().toISOString().slice(0, 19);
       const today = now.slice(0, 10);
 
+      if (aksi === 'auth.config') {
+        return { ok: true, success: true, data: { googleClientId: '', googleEnabled: false } };
+      }
+
       if (aksi === 'auth.login' || aksi === 'auth.darurat') {
         const em = String(p.email || p.username || '').toLowerCase().trim();
         const pin = String(p.pin || p.password || '').trim();

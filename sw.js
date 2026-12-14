@@ -1,19 +1,19 @@
 /* ==========================================================================
-   TB. Kian Jaya POS — Offline-First PWA Service Worker (v2.7.9)
+   TB. Kian Jaya POS — Offline-First PWA Service Worker (v2.8.0)
    - Online : Network-First untuk HTML/CSS/JS agar update git push langsung tampil!
    - Offline: Fallback instan ke Cache Storage (tetap jalan 100% saat internet mati!)
    ========================================================================== */
-const CACHE_NAME = 'tb-kasirku-pwa-v2.7.9';
+const CACHE_NAME = 'tb-kasirku-pwa-v2.8.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/style.css?v=2.7.9',
-  './js/config.js?v=2.7.9',
-  './js/qr-hmac.js?v=2.7.9',
-  './js/struk-printer.js?v=2.7.9',
-  './js/api-store.js?v=2.7.9',
-  './js/app.js?v=2.7.9',
+  './css/style.css?v=2.8.0',
+  './js/config.js?v=2.8.0',
+  './js/qr-hmac.js?v=2.8.0',
+  './js/struk-printer.js?v=2.8.0',
+  './js/api-store.js?v=2.8.0',
+  './js/app.js?v=2.8.0',
   './icons/favicon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png'

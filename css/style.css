@@ -2993,6 +2993,28 @@ table.data-table {
   opacity: 1;
 }
 
+/* Sign in with Google (Google OAuth) di Halaman Login */
+.google-signin-wrap {
+  margin-top: 14px;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
 /* --------------------------------------------------------------------------
    THERMAL RECEIPT & DOCUMENT PRINT ENGINE
    -------------------------------------------------------------------------- */
