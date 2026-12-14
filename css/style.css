@@ -1362,22 +1362,20 @@ textarea.input {
 }
 
 @keyframes viewEnterFade {
-  from { opacity: 0.45; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from { opacity: 0.5; }
+  to   { opacity: 1; }
 }
 
 .tab-panel-slide-right {
-  animation: tabSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: tabSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .tab-panel-slide-left {
-  animation: tabSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: tabSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .view-enter-anim {
-  animation: viewEnterFade 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewEnterFade 0.16s ease-out;
 }
 
 /* Category Chips */
@@ -2436,14 +2434,19 @@ table.data-table {
     inset: 0;
     z-index: 95;
     height: 100vh;
+    height: 100dvh;
     top: 0;
     border-left: none;
     transform: translateY(105%);
-    transition: transform 0.22s ease;
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.22s ease, visibility 0.22s ease;
   }
 
   .pos-cart.mobile-open {
     transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
   }
 
   /* Floating Blue Cart Bar di atas Bottom Nav (Gambar 6) */

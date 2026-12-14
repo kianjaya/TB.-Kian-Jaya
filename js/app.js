@@ -709,10 +709,12 @@
           if (prevChipScroll[i] !== undefined) el.scrollLeft = prevChipScroll[i];
         });
       }
-      if (isNav) {
+      if (isNav && UI.page !== 'kasir') {
         vc.classList.remove('view-enter-anim');
         void vc.offsetWidth;
         vc.classList.add('view-enter-anim');
+      } else {
+        vc.classList.remove('view-enter-anim');
       }
     } catch (err) {
       console.error('Render error pada halaman ' + UI.page + ':', err);
@@ -6835,7 +6837,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.2').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.3').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
