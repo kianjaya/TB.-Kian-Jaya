@@ -28,6 +28,8 @@
     barangMerek: '',
     barangTipe: '',
     barangStok: '',
+    barangSortBy: '',
+    barangSortDir: 'asc',
     selectedBarangIds: {},
     skuManualEdited: false,
 
@@ -956,10 +958,10 @@
     return list;
   }
 
-  // Daftar barang sesuai filter aktif (dipakai tabel, kartu mobile, centang semua & ubah massal)
+  // Daftar barang sesuai filter & urutan aktif (dipakai tabel, kartu mobile, centang semua & ubah massal)
   function getFilteredBarang() {
     const q = String(UI.barangQ || '').toLowerCase().trim();
-    return ((Store.data && Store.data.barang) || []).filter(b => {
+    const list = ((Store.data && Store.data.barang) || []).filter(b => {
       if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
       if (UI.barangKat && String(b.Kategori || '') !== UI.barangKat) return false;
       if (UI.barangMerek && String(b.Merek || '') !== UI.barangMerek) return false;
@@ -971,6 +973,39 @@
       if (UI.barangStok === 'MENIPIS_HABIS' && st > mn) return false;
       return true;
     });
+
+    if (UI.barangSortBy) {
+      const dir = UI.barangSortDir === 'desc' ? -1 : 1;
+      list.sort((a, b) => {
+        if (UI.barangSortBy === 'nama') {
+          return String(a.Nama || '').localeCompare(String(b.Nama || ''), 'id', { numeric: true, sensitivity: 'base' }) * dir;
+        }
+        if (UI.barangSortBy === 'beli') return (toNum(a.HargaBeli) - toNum(b.HargaBeli)) * dir;
+        if (UI.barangSortBy === 'jual') return (toNum(a.HargaJual) - toNum(b.HargaJual)) * dir;
+        if (UI.barangSortBy === 'stok') return (toNum(a.Stok) - toNum(b.Stok)) * dir;
+        return 0;
+      });
+    }
+    return list;
+  }
+
+  function toggleBarangSort(col) {
+    if (UI.barangSortBy !== col) {
+      UI.barangSortBy = col;
+      UI.barangSortDir = 'asc';
+    } else if (UI.barangSortDir === 'asc') {
+      UI.barangSortDir = 'desc';
+    } else {
+      UI.barangSortBy = '';
+      UI.barangSortDir = 'asc';
+    }
+    renderCurrentView();
+  }
+
+  function renderSortTh(col, label, alignRight) {
+    const active = UI.barangSortBy === col;
+    const arrow = active ? (UI.barangSortDir === 'desc' ? '▼' : '▲') : '⇅';
+    return `<th class="${alignRight ? 'text-right' : ''}"><button type="button" class="th-sort-btn ${active ? 'active' : ''} ${alignRight ? 'align-right' : ''}" onclick="App.toggleBarangSort('${col}')" title="Klik untuk mengurutkan ${esc(label)}"><span>${label}</span><span class="sort-ind">${arrow}</span></button></th>`;
   }
 
   // Hanya barang yang tercentang DAN sedang tampil pada filter aktif
@@ -1053,11 +1088,11 @@
             <thead>
               <tr>
                 ${isAdmin() ? `<th style="width:36px;"><input type="checkbox" aria-label="Pilih semua" ${allChecked ? 'checked' : ''} onchange="App.toggleAllBarang(this.checked)"></th>` : ''}
-                <th>Barang &amp; Kode/Barcode</th>
+                ${renderSortTh('nama', 'Barang &amp; Kode/Barcode', false)}
                 <th>Satuan &amp; Konversi</th>
-                ${isAdmin() ? `<th class="text-right">Harga Beli</th>` : ''}
-                <th class="text-right">Harga Jual</th>
-                <th>Stok Fisik</th>
+                ${isAdmin() ? renderSortTh('beli', 'Harga Beli', true) : ''}
+                ${renderSortTh('jual', 'Harga Jual', true)}
+                ${renderSortTh('stok', 'Stok Fisik', false)}
                 <th>Status</th>
                 ${isAdmin() ? `<th class="text-right" style="width:130px;">Aksi</th>` : ''}
               </tr>
@@ -1117,6 +1152,12 @@
 
       <!-- KARTU MOBILE TANPA GESER (Ikon Edit, Salin, Hapus Menyamping Rapi!) -->
       <div class="mobile-only">
+        <div class="chip-row" style="margin-bottom:8px;">
+          <button type="button" class="chip ${UI.barangSortBy === 'nama' ? 'active' : ''}" onclick="App.toggleBarangSort('nama')">Nama ${UI.barangSortBy === 'nama' ? (UI.barangSortDir === 'desc' ? '▼' : '▲') : '⇅'}</button>
+          ${isAdmin() ? `<button type="button" class="chip ${UI.barangSortBy === 'beli' ? 'active' : ''}" onclick="App.toggleBarangSort('beli')">Hrg Beli ${UI.barangSortBy === 'beli' ? (UI.barangSortDir === 'desc' ? '▼' : '▲') : '⇅'}</button>` : ''}
+          <button type="button" class="chip ${UI.barangSortBy === 'jual' ? 'active' : ''}" onclick="App.toggleBarangSort('jual')">Hrg Jual ${UI.barangSortBy === 'jual' ? (UI.barangSortDir === 'desc' ? '▼' : '▲') : '⇅'}</button>
+          <button type="button" class="chip ${UI.barangSortBy === 'stok' ? 'active' : ''}" onclick="App.toggleBarangSort('stok')">Stok ${UI.barangSortBy === 'stok' ? (UI.barangSortDir === 'desc' ? '▼' : '▲') : '⇅'}</button>
+        </div>
         ${isAdmin() && filtered.length > 0 ? `
           <label class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
             <span style="display:flex;align-items:center;gap:9px;font-weight:600;font-size:13.5px;">
@@ -7400,7 +7441,7 @@
     openSuratJalanModal, doSuratJalanAction, setQrSetting,
     openOpsiModal, opsiTambah, opsiRename, opsiHapus,
     addKonversiRow, editKonv, removeKonv, hitungHargaDariMarkup, syncMarkupFromHarga,
-    handleFotoBarangFile, submitBarangForm, hapusBarang, toggleSelectBarang, toggleAllBarang,
+    handleFotoBarangFile, submitBarangForm, hapusBarang, toggleSelectBarang, toggleAllBarang, toggleBarangSort,
     openBulkBarangModal, refreshBulkNamePreview, removeBarangFromBulk,
     handleBulkFotoFile, setBulkHapusFoto, resetBulkFoto, submitBulkBarang,
     exportBarangCsv, exportRiwayatCsv,
