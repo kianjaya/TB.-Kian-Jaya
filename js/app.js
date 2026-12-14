@@ -327,12 +327,30 @@
     setTimeout(() => { item.remove(); }, 3400);
   }
 
-  function armBackGuard(tag) {
+  function seedRootBackGuard(pageName) {
+    try {
+      if (global.history && typeof global.history.replaceState === 'function') {
+        const h = String(global.location.hash || '');
+        if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
+        const pg = pageName || UI.page || 'beranda';
+        global.history.replaceState({ tbApp: true, root: true, page: 'beranda', idx: 0 }, '');
+        global.history.pushState({ tbApp: true, page: pg, tag: 'init', idx: 1 }, '');
+      }
+    } catch (e) {}
+  }
+
+  function armBackGuard(tag, pageOverride) {
     try {
       if (global.history && typeof global.history.pushState === 'function') {
         const h = String(global.location.hash || '');
         if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
-        global.history.pushState({ tbGuard: true, page: UI.page, tag: tag || 'nav' }, '');
+        global.history.pushState({
+          tbApp: true,
+          tbGuard: true,
+          page: pageOverride || UI.page || 'beranda',
+          tag: tag || 'nav',
+          idx: Array.isArray(UI.navHistory) ? UI.navHistory.length : 1
+        }, '');
       }
     } catch (e) {}
   }
@@ -505,15 +523,16 @@
         return;
       }
     }
-    if (!opts._fromBack && pageId !== UI.page) {
-      if (!Array.isArray(UI.navHistory) || !UI.navHistory.length) UI.navHistory = [UI.page || 'beranda'];
+    const prevPage = UI.page;
+    UI.page = pageId;
+    if (!opts._fromBack && pageId !== prevPage) {
+      if (!Array.isArray(UI.navHistory) || !UI.navHistory.length) UI.navHistory = [prevPage || 'beranda'];
       if (UI.navHistory[UI.navHistory.length - 1] !== pageId) {
         UI.navHistory.push(pageId);
-        if (UI.navHistory.length > 30) UI.navHistory = UI.navHistory.slice(-30);
+        if (UI.navHistory.length > 40) UI.navHistory = UI.navHistory.slice(-40);
       }
-      armBackGuard('page');
+      armBackGuard('page', pageId);
     }
-    UI.page = pageId;
     UI.mobileCartOpen = false;
     if (opts.stokFilter !== undefined) UI.barangStok = opts.stokFilter;
     if (opts.stokTab) UI.stokTab = opts.stokTab;
@@ -1306,11 +1325,6 @@
               ${tipes.map(t => `<option value="${esc(t)}" ${UI.posTipe === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
             </select>
             ${hasPosFilter ? `<button type="button" class="btn btn-sm" onclick="App.resetPosFilters()" title="Reset Filter">↺ Reset</button>` : ''}
-          </div>
-
-          <div class="chip-row">
-            <button type="button" class="chip ${UI.posKat === 'SEMUA' ? 'active' : ''}" onclick="App.setPosKat('SEMUA')">Semua ${allBrg.length}</button>
-            ${kategoris.map(k => `<button type="button" class="chip ${UI.posKat === k ? 'active' : ''}" onclick="App.setPosKat('${esc(k)}')">${esc(k)}</button>`).join('')}
           </div>
 
           <div class="product-grid" id="pos-product-grid">
@@ -4924,24 +4938,49 @@
     renderCurrentView();
   }
 
-  async function hapusOpname(id) {
+  function hapusOpname(id) {
     const op = (Store.data.stokOpname || []).find(x => x.ID === id);
     if (!op) return;
-    const kembalikan = op.Status === 'Disetujui'
-      ? confirm(`Hapus catatan opname "${op.Barang}"?\n\nKlik OK jika ingin menghapus sekaligus MENGEMBALIKAN selisih stok (${op.Selisih}).`)
-      : confirm(`Hapus catatan opname "${op.Barang}"?`);
-    if (!kembalikan && op.Status !== 'Disetujui') return;
-    if (op.Status === 'Disetujui' && !kembalikan) {
-      if (!confirm('Hapus catatan opname saja TANPA mengubah stok barang saat ini?')) return;
-    }
-    await Store.enqueueOrSend('opname.hapus', { ID: id, kembalikanStok: !!kembalikan }, (snap) => {
+    const namaBersih = String(op.Barang || '').replace(/\s*\[[^\]]+\]\s*$/, '').trim() || op.Barang;
+    const selisih = toNum(op.Selisih);
+    const selisihTxt = (selisih > 0 ? '+' : '') + num(selisih);
+    const isApproved = op.Status === 'Disetujui';
+
+    openModal('Hapus Catatan Stok Opname', `
+      <div style="padding:12px 14px;border-radius:10px;background:var(--danger-bg);border:1px solid var(--danger-border);margin-bottom:14px;">
+        <div class="fw-700" style="color:var(--danger);font-size:15px;">${esc(namaBersih)}</div>
+        <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">
+          Sistem: <b class="tnum">${num(op.StokSistem)}</b> &rarr; Fisik: <b class="tnum">${num(op.StokFisik)}</b> • Selisih: <b class="tnum">${selisihTxt}</b> • Status: <b>${esc(op.Status || '-')}</b>
+        </div>
+      </div>
+      ${isApproved ? `
+        <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);cursor:pointer;">
+          <input type="checkbox" id="chk-opn-kembalikan" checked style="width:18px;height:18px;margin-top:2px;accent-color:var(--primary);flex-shrink:0;">
+          <div style="font-size:13px;line-height:1.45;">
+            <b>Kembalikan selisih stok (${selisihTxt}) ke gudang</b>
+            <div class="text-muted" style="font-size:12px;">Hapus centang jika hanya ingin menghapus catatan riwayat opname tanpa mengubah stok barang saat ini.</div>
+          </div>
+        </label>
+      ` : `<p class="text-muted" style="margin:0;font-size:13px;">Catatan stok opname ini akan dihapus permanen dari riwayat.</p>`}
+    `, `
+      <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      <button type="button" class="btn btn-danger" onclick="App.konfirmasiHapusOpname('${esc(op.ID)}')">🗑 Ya, Hapus Opname</button>
+    `);
+  }
+
+  async function konfirmasiHapusOpname(id) {
+    const op = (Store.data.stokOpname || []).find(x => x.ID === id);
+    if (!op) { closeModal(); return; }
+    const kembalikan = op.Status === 'Disetujui' && !!($('chk-opn-kembalikan') && $('chk-opn-kembalikan').checked);
+    closeModal();
+    await Store.enqueueOrSend('opname.hapus', { ID: id, kembalikanStok: kembalikan }, (snap) => {
       if (kembalikan && op.Status === 'Disetujui') {
         const brg = findBarangInSnap(snap.barang, op.Barang);
         if (brg) brg.Stok = Number((toNum(brg.Stok) - toNum(op.Selisih)).toFixed(4));
       }
       snap.stokOpname = (snap.stokOpname || []).filter(x => x.ID !== id);
     });
-    toast('Catatan opname dihapus.', 'info');
+    toast(kembalikan ? 'Catatan opname dihapus & selisih stok dikembalikan.' : 'Catatan opname dihapus.', 'info');
     renderCurrentView();
   }
 
@@ -7185,7 +7224,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.3').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.8').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7239,7 +7278,7 @@
         $('boot-overlay').hidden = true;
         $('app-root').hidden = false;
         UI.navHistory = [UI.page || 'beranda'];
-        armBackGuard('boot');
+        seedRootBackGuard(UI.page || 'beranda');
         renderChrome();
         renderCurrentView();
         if (Store.isOnline) {
@@ -7259,7 +7298,7 @@
         if (res && (res.ok || res.success) && Store.data) {
           $('app-root').hidden = false;
           UI.navHistory = [UI.page || 'beranda'];
-          armBackGuard('boot');
+          seedRootBackGuard(UI.page || 'beranda');
           renderChrome();
           renderCurrentView();
           return;
@@ -7359,7 +7398,7 @@
         $('app-root').hidden = false;
         $('login-pin').value = '';
         UI.navHistory = ['beranda'];
-        armBackGuard('login');
+        seedRootBackGuard('beranda');
         navigateTo('beranda', { _fromBack: true });
         toast(res.pesan || 'Berhasil masuk!', 'success');
       } catch (err) {
@@ -7371,41 +7410,37 @@
       }
     });
 
-    // Navigasi Tombol Kembali (Back) di HP: tutup modal -> tutup laci keranjang -> kembali ke menu sebelumnya (anti keluar browser!)
-    window.addEventListener('popstate', () => {
+    // Navigasi Tombol Kembali (Back) di HP berantai murni melalui real History API (tidak memicu intervensi Chrome & tidak keluar browser!)
+    window.addEventListener('popstate', (ev) => {
       const h = String(window.location.hash || '');
       if (/^#(?:verifikasi|kwitansi)=/i.test(h)) return;
       if (!Store.session || $('app-root').hidden) return;
 
       if ($('submodal-root') && !$('submodal-root').hidden) {
         closeSubModal();
-        armBackGuard('after-submodal');
         return;
       }
       if (!$('modal-root').hidden) {
         closeModal();
-        armBackGuard('after-modal');
         return;
       }
       if (UI.mobileCartOpen) {
         toggleMobileCart(false);
-        armBackGuard('after-cart');
         return;
       }
       if (Array.isArray(UI.navHistory) && UI.navHistory.length > 1) {
         UI.navHistory.pop();
         const prev = UI.navHistory[UI.navHistory.length - 1] || 'beranda';
         navigateTo(prev, { _fromBack: true });
-        armBackGuard('after-back');
         return;
       }
       if (UI.page !== 'beranda') {
         UI.navHistory = ['beranda'];
         navigateTo('beranda', { _fromBack: true });
-        armBackGuard('root');
         return;
       }
-      armBackGuard('root');
+      // Sudah di menu paling awal (Beranda): tahan agar tidak langsung keluar dari browser
+      armBackGuard('root-hold', 'beranda');
     });
 
     document.addEventListener('keydown', (e) => {
@@ -7448,7 +7483,7 @@
     openPelangganModal, submitPelanggan, hapusPelanggan,
     openStokMasukModal, submitStokMasuk, hapusStokMasuk,
     openStokKeluarModal, submitStokKeluar, hapusStokKeluar,
-    openOpnameModal, submitOpname, openEditOpnameModal, submitEditOpname, hapusOpname,
+    openOpnameModal, submitOpname, openEditOpnameModal, submitEditOpname, hapusOpname, konfirmasiHapusOpname,
     openSupplierModal, submitSupplier, hapusSupplier, openBayarHutangModal, submitBayarHutang,
     openTitipanSupplierModal, onTitipanSupBarangSelect, submitTitipanSupplier,
     openAksiTitipanSupplierModal, submitAksiTitipanSupplier, openRiwayatTitipanSupplierModal, hapusTitipanSupplier,
