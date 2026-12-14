@@ -2725,6 +2725,236 @@ table.data-table {
 }
 
 /* --------------------------------------------------------------------------
+   v2.7.5: FILTER KASIR (MEREK/TIPE/KATEGORI), DETAIL ARMADA RINGKAS,
+           TOGGLE SWITCH PENGINGAT EMAIL/WA & DRY-RUN MIGRASI DETAIL
+   -------------------------------------------------------------------------- */
+.pos-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.pos-filter-sel {
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 720px) {
+  .pos-filter-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .pos-filter-sel {
+    font-size: 12px;
+    padding: 4px 6px;
+    min-height: 34px;
+  }
+}
+
+/* Detail Operasional Armada lebih ringkas & hemat ruang */
+.armada-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.85fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.armada-detail-compact {
+  padding: 13px 14px;
+  position: sticky;
+  top: 76px;
+}
+
+.armada-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.armada-servis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.armada-servis-row {
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .armada-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Toggle Switch Modern Pengingat Email & WA */
+.switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+}
+
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--border-color);
+  border-radius: 999px;
+  transition: background 0.18s ease;
+}
+
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--primary);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(20px);
+}
+
+/* Pratinjau Dry-Run Migrasi Database (Akan Diimpor vs Tidak Diimpor) */
+.migrasi-dryrun-box {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.migrasi-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.migrasi-kpi {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.migrasi-kpi small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.migrasi-kpi b {
+  font-size: 16px;
+}
+
+.migrasi-kpi.is-import {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.migrasi-kpi.is-skip {
+  border-color: var(--border-color);
+}
+
+.migrasi-sheet-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.migrasi-sheet-head {
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  user-select: none;
+}
+
+.migrasi-sheet-head::-webkit-details-marker {
+  display: none;
+}
+
+.migrasi-item-list {
+  border-top: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.migrasi-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+@media (max-width: 720px) {
+  .migrasi-kpi-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --------------------------------------------------------------------------
    THERMAL RECEIPT & DOCUMENT PRINT ENGINE
    -------------------------------------------------------------------------- */
 #print-area {

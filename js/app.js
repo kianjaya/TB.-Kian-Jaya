@@ -32,6 +32,8 @@
 
     posQ: '',
     posKat: 'SEMUA',
+    posMerek: 'SEMUA',
+    posTipe: 'SEMUA',
     selectedUnitByBarang: {},
     mobileCartOpen: false,
 
@@ -47,6 +49,8 @@
 
     migrasiSourceUrl: '',
     migrasiResult: null,
+    migrasiTab: 'impor',
+    migrasiSheetFilter: 'SEMUA',
     deferredInstallPrompt: null,
     navHistory: ['beranda'],
     kwitansiFormat: '80mm',
@@ -1178,18 +1182,35 @@
     return { subtotal, diskon, diskonMode: mode, diskonInput: rawDisc, ppnPersen, ppn, ongkir, total };
   }
 
-  function viewKasir() {
-    const d = Store.data;
-    const kategoris = parseJsonList((d.pengaturan || {}).opsi_kategori, []);
-    const q = UI.posQ.toLowerCase().trim();
-    const bill = getActiveBill();
-    const totals = calcBillTotals(bill);
-
-    const products = (d.barang || []).filter(b => {
-      if (UI.posKat !== 'SEMUA' && b.Kategori !== UI.posKat) return false;
+  function getFilteredPosProducts(qOverride) {
+    const q = String(qOverride !== undefined ? qOverride : UI.posQ).toLowerCase().trim();
+    return (Store.data.barang || []).filter(b => {
+      if (UI.posKat !== 'SEMUA' && String(b.Kategori || '') !== UI.posKat) return false;
+      if (UI.posMerek !== 'SEMUA' && String(b.Merek || '') !== UI.posMerek) return false;
+      if (UI.posTipe !== 'SEMUA' && String(b.Tipe || '') !== UI.posTipe) return false;
       if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
       return true;
     });
+  }
+
+  function viewKasir() {
+    const d = Store.data;
+    const allBrg = d.barang || [];
+    const uniqVals = (baseList, field) => {
+      const seen = {};
+      const out = [];
+      (baseList || []).concat(allBrg.map(b => String(b[field] || '').trim())).forEach(v => {
+        if (v && !seen[v]) { seen[v] = true; out.push(v); }
+      });
+      return out;
+    };
+    const kategoris = uniqVals(getOpsiList('opsi_kategori'), 'Kategori');
+    const mereks = uniqVals(getOpsiList('opsi_merek'), 'Merek');
+    const tipes = uniqVals(getOpsiList('opsi_tipe'), 'Tipe');
+    const bill = getActiveBill();
+    const totals = calcBillTotals(bill);
+    const products = getFilteredPosProducts();
+    const hasPosFilter = UI.posKat !== 'SEMUA' || UI.posMerek !== 'SEMUA' || UI.posTipe !== 'SEMUA';
 
     return `
       <div class="pos-layout">
@@ -1216,13 +1237,29 @@
             <span class="kbd-hint">F2</span>
           </div>
 
+          <div class="pos-filter-bar">
+            <select class="input pos-filter-sel" aria-label="Filter Kategori" onchange="App.setPosFilter('posKat', this.value)">
+              <option value="SEMUA" ${UI.posKat === 'SEMUA' ? 'selected' : ''}>Semua Kategori</option>
+              ${kategoris.map(k => `<option value="${esc(k)}" ${UI.posKat === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+            </select>
+            <select class="input pos-filter-sel" aria-label="Filter Merek" onchange="App.setPosFilter('posMerek', this.value)">
+              <option value="SEMUA" ${UI.posMerek === 'SEMUA' ? 'selected' : ''}>Semua Merek</option>
+              ${mereks.map(m => `<option value="${esc(m)}" ${UI.posMerek === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            </select>
+            <select class="input pos-filter-sel" aria-label="Filter Tipe" onchange="App.setPosFilter('posTipe', this.value)">
+              <option value="SEMUA" ${UI.posTipe === 'SEMUA' ? 'selected' : ''}>Semua Tipe</option>
+              ${tipes.map(t => `<option value="${esc(t)}" ${UI.posTipe === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+            ${hasPosFilter ? `<button type="button" class="btn btn-sm" onclick="App.resetPosFilters()" title="Reset Filter">↺ Reset</button>` : ''}
+          </div>
+
           <div class="chip-row">
-            <button type="button" class="chip ${UI.posKat === 'SEMUA' ? 'active' : ''}" onclick="App.setPosKat('SEMUA')">Semua ${(d.barang || []).length}</button>
+            <button type="button" class="chip ${UI.posKat === 'SEMUA' ? 'active' : ''}" onclick="App.setPosKat('SEMUA')">Semua ${allBrg.length}</button>
             ${kategoris.map(k => `<button type="button" class="chip ${UI.posKat === k ? 'active' : ''}" onclick="App.setPosKat('${esc(k)}')">${esc(k)}</button>`).join('')}
           </div>
 
           <div class="product-grid" id="pos-product-grid">
-            ${products.length === 0 ? `<div class="card text-muted">Barang tidak ditemukan.</div>` : products.map(b => renderPosProductCard(b, bill)).join('')}
+            ${products.length === 0 ? `<div class="card text-muted">Barang tidak ditemukan pada filter ini.</div>` : products.map(b => renderPosProductCard(b, bill)).join('')}
           </div>
         </div>
 
@@ -2229,7 +2266,7 @@
         </div>
       </div>
 
-      <div class="grid-2col">
+      <div class="armada-grid">
         <div style="display:grid;gap:12px;align-content:start;">
           ${filteredKnd.map(k => {
             const jadwalKnd = (d.jadwalPengingat || []).filter(j => j.KendaraanID === k.ID && j.Status === 'Aktif');
@@ -2284,39 +2321,37 @@
         </div>
 
         ${selected ? `
-          <div class="card desktop-only">
-            <div class="card-head">
-              <div>
-                <small class="text-primary-blue fw-700">DETAIL OPERASIONAL ARMADA</small>
-                <h3>${esc(selected.Nama)} (${esc(selected.NoPolisi)})</h3>
+          <div class="card desktop-only armada-detail-compact">
+            <div class="armada-detail-head">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <b style="font-size:15px;">${esc(selected.Nama)}</b>
+                  <span class="badge badge-neutral tnum" style="font-size:11px;padding:2px 7px;">${esc(selected.NoPolisi || '-')}</span>
+                </div>
+                <div class="text-muted" style="font-size:12px;margin-top:2px;">
+                  ${esc(selected.Jenis || 'Armada')} • Supir: <b>${esc(selected.Pengemudi || '-')}</b> • <b class="tnum">${num(selected.Odometer)} km</b>
+                </div>
               </div>
               ${isAdmin() ? `
                 <div class="action-row-inline">
+                  <button type="button" class="btn btn-sm" style="min-height:30px;padding:0 9px;font-size:12px;" onclick="App.openServisModal('${esc(selected.ID)}')">+ Servis</button>
                   <button type="button" class="act-icon-btn" title="Ubah" onclick="App.openKendaraanModal('${esc(selected.ID)}')">${ICONS.edit}</button>
                   <button type="button" class="act-icon-btn danger" title="Hapus" onclick="App.hapusKendaraan('${esc(selected.ID)}')">${ICONS.trash}</button>
                 </div>
               ` : ''}
             </div>
 
-            <div style="padding:14px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-              <div>
-                <div class="text-muted" style="font-size:12px;">Odometer Terakhir • Supir: ${esc(selected.Pengemudi || '-')}</div>
-                <div class="fw-700 tnum" style="font-size:22px;">${num(selected.Odometer)} km</div>
-              </div>
-              ${isAdmin() ? `<button type="button" class="btn btn-sm" onclick="App.openServisModal('${esc(selected.ID)}')">+ Catat Servis / KM</button>` : ''}
-            </div>
-
-            <h4 style="margin-bottom:8px;">Riwayat Servis &amp; Ganti Oli</h4>
-            <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="armada-servis-list">
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;">Riwayat Servis &amp; Oli (${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).length})</div>
               ${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).slice().reverse().map(sv => `
-                <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div class="armada-servis-row">
                   <div style="min-width:0;flex:1;">
-                    <div style="display:flex;justify-content:space-between;gap:8px;"><b>${esc(sv.Jenis)}</b><b class="tnum">${rp(sv.Biaya)}</b></div>
-                    <div class="text-muted">${fmtDate(sv.Tanggal)} • KM ${num(sv.Odometer)} • ${esc(sv.Bengkel || '-')}</div>
+                    <div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px;"><b>${esc(sv.Jenis)}</b><b class="tnum">${rp(sv.Biaya)}</b></div>
+                    <div class="text-muted" style="font-size:11.5px;">${fmtDate(sv.Tanggal)} • ${num(sv.Odometer)} km${sv.Bengkel ? ' • ' + esc(sv.Bengkel) : ''}</div>
                   </div>
-                  ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Riwayat Servis" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>` : ''}
+                  ${isAdmin() ? `<button type="button" class="mini-tool-btn danger" title="Hapus Riwayat Servis" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>` : ''}
                 </div>
-              `).join('') || '<p class="text-muted">Belum ada catatan servis untuk armada ini.</p>'}
+              `).join('') || '<div class="text-muted" style="font-size:12.5px;padding:6px 0;">Belum ada catatan servis.</div>'}
             </div>
           </div>
         ` : ''}
@@ -2730,14 +2765,45 @@
 
       ${UI.settingsTab === 'pengingat' ? `
         <div class="grid-2col">
-          <form class="card" onsubmit="App.saveSettingsForm(event)">
-            <div class="card-head"><div><h3>Pengingat Pajak &amp; Servis Harian</h3><p>Dikirim otomatis via Email &amp; WhatsApp.</p></div></div>
+          <form class="card" onsubmit="App.savePengingatForm(event)">
+            <div class="card-head"><div><h3>Pengingat Pajak &amp; Servis Harian</h3><p>Aktifkan atau matikan pengiriman otomatis via Email &amp; WhatsApp.</p></div></div>
+
+            <div class="switch-list" style="margin-bottom:14px;">
+              <label class="switch-row">
+                <div>
+                  <div class="fw-600" style="font-size:13.5px;">📧 Pengingat via Email</div>
+                  <small class="text-muted">Kirim ringkasan jadwal jatuh tempo ke alamat email penerima</small>
+                </div>
+                <span class="toggle-switch">
+                  <input type="checkbox" name="notif_email_aktif" ${String(s.notif_email_aktif) !== '0' ? 'checked' : ''} onchange="App.togglePengingatChannel('notif_email_aktif', this.checked)">
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+
+              <label class="switch-row">
+                <div>
+                  <div class="fw-600" style="font-size:13.5px;">💬 Pengingat via WhatsApp (Fonnte)</div>
+                  <small class="text-muted">Kirim notifikasi otomatis ke nomor WA penerima (butuh token Fonnte)</small>
+                </div>
+                <span class="toggle-switch">
+                  <input type="checkbox" name="notif_wa_aktif" ${String(s.notif_wa_aktif) !== '0' ? 'checked' : ''} onchange="App.togglePengingatChannel('notif_wa_aktif', this.checked)">
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+            </div>
+
             <div class="form-row">
               <div class="form-group"><label>Ingatkan H- (hari)</label><input type="number" name="pengingat_hari_sebelum" class="input tnum" value="${esc(s.pengingat_hari_sebelum || '14')}"></div>
               <div class="form-group"><label>Jam Pemeriksaan (WIB)</label><input type="number" min="0" max="23" name="pengingat_jam" class="input tnum" value="${esc(s.pengingat_jam || '7')}"></div>
             </div>
-            <div class="form-group"><label>Penerima Email (pisahkan koma)</label><input name="pengingat_email" class="input" value="${esc(s.pengingat_email || '')}"></div>
-            <div class="form-group"><label>Nomor WhatsApp Penerima Pengingat</label><input name="pengingat_wa" type="tel" class="input" value="${esc(fmtHp(s.pengingat_wa || ''))}"></div>
+            <div class="form-group" style="${String(s.notif_email_aktif) === '0' ? 'opacity:0.55;' : ''}">
+              <label>Penerima Email (pisahkan koma) ${String(s.notif_email_aktif) === '0' ? '<span class="badge badge-neutral" style="font-size:10.5px;">Nonaktif</span>' : ''}</label>
+              <input name="pengingat_email" class="input" placeholder="admin@toko.com" value="${esc(s.pengingat_email || '')}">
+            </div>
+            <div class="form-group" style="${String(s.notif_wa_aktif) === '0' ? 'opacity:0.55;' : ''}">
+              <label>Nomor WhatsApp Penerima Pengingat ${String(s.notif_wa_aktif) === '0' ? '<span class="badge badge-neutral" style="font-size:10.5px;">Nonaktif</span>' : ''}</label>
+              <input name="pengingat_wa" type="tel" class="input" placeholder="0812..." value="${esc(fmtHp(s.pengingat_wa || ''))}">
+            </div>
             <button type="submit" class="btn btn-primary">💾 Simpan Pengingat</button>
           </form>
 
@@ -2828,15 +2894,7 @@
             <button type="button" class="btn" onclick="App.jalankanMigrasi(true)">🔍 1. Pindai (Dry-Run)</button>
             <button type="button" class="btn btn-primary" onclick="App.jalankanMigrasi(false)">🚀 2. Eksekusi Impor</button>
           </div>
-          ${UI.migrasiResult ? `
-            <div style="padding:12px;border-radius:10px;background:var(--bg-elevated);font-size:13px;">
-              <b>Hasil ${UI.migrasiResult.dryRun ? 'Pindai (Dry-Run)' : 'Migrasi'}</b>:
-              Sumber <b>${num(UI.migrasiResult.ringkasan.sumber)}</b> •
-              Baru <b class="text-success">+${num(UI.migrasiResult.ringkasan.baru)}</b> •
-              Dilengkapi <b class="text-primary-blue">${num(UI.migrasiResult.ringkasan.dilengkapi)}</b> •
-              Dilewati <b>${num(UI.migrasiResult.ringkasan.dilewati)}</b>
-            </div>
-          ` : ''}
+          ${UI.migrasiResult ? renderMigrasiResultHtml(UI.migrasiResult) : ''}
         </div>
       ` : ''}
 
@@ -6434,6 +6492,157 @@
     else Printer.printBrowser(sample, prefs);
   }
 
+  function renderMigrasiResultHtml(res) {
+    const rk = res.ringkasan || { sumber: 0, baru: 0, dilengkapi: 0, dilewati: 0 };
+    const totalImpor = toNum(rk.baru) + toNum(rk.dilengkapi);
+    const totalLewati = toNum(rk.dilewati);
+    const details = Array.isArray(res.detail) ? res.detail : [];
+    const activeSheets = details.filter(d => d.adaDiSumber !== false);
+    const filteredDetails = UI.migrasiSheetFilter === 'SEMUA'
+      ? details
+      : details.filter(d => d.sheet === UI.migrasiSheetFilter);
+
+    const renderListBlock = (sheetObj, mode) => {
+      const isImpor = mode === 'impor';
+      const list = isImpor ? (sheetObj.akanImpor || []) : (sheetObj.tidakDiimpor || []);
+      const totalCount = isImpor ? (toNum(sheetObj.baru) + toNum(sheetObj.dilengkapi)) : toNum(sheetObj.dilewati);
+      if (totalCount === 0 && sheetObj.adaDiSumber !== false) return '';
+      if (sheetObj.adaDiSumber === false && isImpor) return '';
+
+      return `
+        <details class="migrasi-sheet-card" ${totalCount > 0 ? 'open' : ''}>
+          <summary class="migrasi-sheet-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <b>${esc(sheetObj.sheet)}</b>
+              ${sheetObj.adaDiSumber === false
+                ? `<span class="badge badge-neutral">Sheet tidak ada di sumber</span>`
+                : (isImpor
+                  ? `<span class="badge badge-success">+${num(sheetObj.baru)} Baru</span>${sheetObj.dilengkapi ? `<span class="badge badge-info">${num(sheetObj.dilengkapi)} Dilengkapi</span>` : ''}`
+                  : `<span class="badge badge-neutral">${num(sheetObj.dilewati)} Dilewati</span>`)}
+            </div>
+            <small class="text-muted tnum">${sheetObj.adaDiSumber === false ? '0 baris' : (`${num(totalCount)} dari ${num(sheetObj.sumber)} baris`)}</small>
+          </summary>
+          <div class="migrasi-item-list">
+            ${sheetObj.adaDiSumber === false
+              ? `<div class="text-muted" style="font-size:12px;padding:6px 2px;">Tab <code>${esc(sheetObj.sheet)}</code> tidak ditemukan pada spreadsheet sumber.</div>`
+              : (list.length === 0
+                ? `<div class="text-muted" style="font-size:12px;padding:6px 2px;">Tidak ada rincian baris untuk kategori ini.</div>`
+                : list.map(it => `
+                    <div class="migrasi-item-row">
+                      <span class="badge ${isImpor ? (it.aksi === 'LENGKAPI' ? 'badge-info' : 'badge-success') : 'badge-neutral'}" style="font-size:10.5px;flex-shrink:0;">
+                        ${isImpor ? esc(it.aksi || 'BARU') : 'LEWATI'}
+                      </span>
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-size:12.5px;font-weight:600;word-break:break-word;">${esc(it.label || it.key)}</div>
+                        <div class="text-muted" style="font-size:11.5px;">
+                          ${it.key ? `<span style="font-family:var(--font-mono);">${esc(it.key)}</span> • ` : ''}${esc(isImpor ? (it.info || 'Siap diimpor') : (it.alasan || 'Dilewati'))}
+                        </div>
+                      </div>
+                    </div>
+                  `).join('') + (totalCount > list.length
+                    ? `<div class="text-muted" style="font-size:11.5px;padding:6px 4px;text-align:center;">… dan ${num(totalCount - list.length)} baris lainnya di sheet ${esc(sheetObj.sheet)}</div>`
+                    : ''))}
+          </div>
+        </details>
+      `;
+    };
+
+    const imporCards = filteredDetails.map(sh => renderListBlock(sh, 'impor')).filter(Boolean).join('');
+    const lewatiCards = filteredDetails.map(sh => renderListBlock(sh, 'lewati')).filter(Boolean).join('');
+
+    return `
+      <div class="migrasi-dryrun-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div>
+            <b style="font-size:14px;">Hasil ${res.dryRun ? 'Pindai (Dry-Run)' : 'Eksekusi Migrasi'}</b>
+            ${res.sourceTitle ? `<div class="text-muted" style="font-size:12px;">Sumber: <b>${esc(res.sourceTitle)}</b> &rarr; Tujuan: <b>${esc(res.targetTitle || 'Database Aktif')}</b></div>` : ''}
+          </div>
+          ${res.dryRun ? `<span class="badge badge-info">Belum ada data ditulis (Pratinjau Aman)</span>` : `<span class="badge badge-success">✓ Sudah Diterapkan</span>`}
+        </div>
+
+        <div class="migrasi-kpi-row">
+          <div class="migrasi-kpi">
+            <small class="text-muted">Total Baris Sumber</small>
+            <b class="tnum">${num(rk.sumber)}</b>
+          </div>
+          <div class="migrasi-kpi is-import">
+            <small>✅ Akan Dieksekusi Impor</small>
+            <b class="tnum text-success">${num(totalImpor)} <small style="font-weight:500;">(+${num(rk.baru)} baru, ${num(rk.dilengkapi)} lengkapi)</small></b>
+          </div>
+          <div class="migrasi-kpi is-skip">
+            <small>⏭ Tidak Dieksekusi / Dilewati</small>
+            <b class="tnum">${num(totalLewati)}</b>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0 10px;">
+          <div class="seg-toggle">
+            <button type="button" class="${UI.migrasiTab === 'impor' ? 'active' : ''}" onclick="App.setFilter('migrasiTab', 'impor')">✅ Akan Diimpor (${num(totalImpor)})</button>
+            <button type="button" class="${UI.migrasiTab === 'lewati' ? 'active' : ''}" onclick="App.setFilter('migrasiTab', 'lewati')">⏭ Tidak Diimpor (${num(totalLewati)})</button>
+            <button type="button" class="${UI.migrasiTab === 'ringkasan' ? 'active' : ''}" onclick="App.setFilter('migrasiTab', 'ringkasan')">📋 Ringkasan Sheet</button>
+          </div>
+          ${UI.migrasiTab !== 'ringkasan' ? `
+            <select class="input" style="width:auto;min-width:165px;min-height:36px;padding:4px 10px;font-size:12.5px;" onchange="App.setFilter('migrasiSheetFilter', this.value)">
+              <option value="SEMUA" ${UI.migrasiSheetFilter === 'SEMUA' ? 'selected' : ''}>Semua Sheet (${activeSheets.length})</option>
+              ${details.map(sh => `<option value="${esc(sh.sheet)}" ${UI.migrasiSheetFilter === sh.sheet ? 'selected' : ''}>${esc(sh.sheet)} (${num(sh.baru + sh.dilengkapi)} impor / ${num(sh.dilewati)} lewati)</option>`).join('')}
+            </select>
+          ` : ''}
+        </div>
+
+        ${UI.migrasiTab === 'impor' ? (imporCards || `<div class="card text-center text-muted" style="padding:18px;">Tidak ada data baru atau kolom kosong yang perlu diimpor — seluruh data sumber sudah sinkron.</div>`) : ''}
+
+        ${UI.migrasiTab === 'lewati' ? (lewatiCards || `<div class="card text-center text-muted" style="padding:18px;">Tidak ada data yang dilewati.</div>`) : ''}
+
+        ${UI.migrasiTab === 'ringkasan' ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Sheet</th><th class="text-right">Sumber</th><th class="text-right">Akan Diimpor (Baru)</th><th class="text-right">Dilengkapi</th><th class="text-right">Tidak Diimpor</th></tr></thead>
+              <tbody>
+                ${details.map(sh => `
+                  <tr>
+                    <td class="fw-600">${esc(sh.sheet)} ${sh.adaDiSumber === false ? '<span class="badge badge-neutral" style="font-size:10px;">Tidak ada</span>' : ''}</td>
+                    <td class="text-right tnum">${num(sh.sumber)}</td>
+                    <td class="text-right tnum text-success fw-700">+${num(sh.baru)}</td>
+                    <td class="text-right tnum text-primary-blue">${num(sh.dilengkapi)}</td>
+                    <td class="text-right tnum text-muted">${num(sh.dilewati)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  async function savePengingatForm(ev) {
+    ev.preventDefault();
+    const form = ev.target;
+    const obj = {
+      notif_email_aktif: form.notif_email_aktif && form.notif_email_aktif.checked ? '1' : '0',
+      notif_wa_aktif: form.notif_wa_aktif && form.notif_wa_aktif.checked ? '1' : '0',
+      pengingat_hari_sebelum: String(form.pengingat_hari_sebelum.value || '14').trim(),
+      pengingat_jam: String(form.pengingat_jam.value || '7').trim(),
+      pengingat_email: String(form.pengingat_email.value || '').trim(),
+      pengingat_wa: fmtHp(form.pengingat_wa.value || '')
+    };
+    await Store.enqueueOrSend('pengaturan.simpan', { settings: obj }, (snap) => {
+      Object.assign(snap.pengaturan, obj);
+    });
+    toast('Pengaturan pengingat Email & WhatsApp disimpan!', 'success');
+    renderCurrentView();
+  }
+
+  async function togglePengingatChannel(key, checked) {
+    const val = checked ? '1' : '0';
+    if (Store.data && Store.data.pengaturan) Store.data.pengaturan[key] = val;
+    renderCurrentView();
+    await Store.enqueueOrSend('pengaturan.simpan', { settings: { [key]: val } }, (snap) => {
+      snap.pengaturan[key] = val;
+    });
+    toast((key === 'notif_email_aktif' ? 'Pengingat Email ' : 'Pengingat WhatsApp ') + (checked ? 'diaktifkan.' : 'dimatikan.'), 'success');
+  }
+
   async function saveSettingsForm(ev) {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -6749,18 +6958,25 @@
     renderCurrentView();
   }
 
+  function setPosFilter(key, val) {
+    UI[key] = val;
+    renderCurrentView();
+  }
+
+  function resetPosFilters() {
+    UI.posKat = 'SEMUA';
+    UI.posMerek = 'SEMUA';
+    UI.posTipe = 'SEMUA';
+    renderCurrentView();
+  }
+
   function onPosSearchInput(val) {
     UI.posQ = val;
     const grid = $('pos-product-grid');
     if (!grid) return;
-    const q = val.toLowerCase().trim();
     const bill = getActiveBill();
-    const products = (Store.data.barang || []).filter(b => {
-      if (UI.posKat !== 'SEMUA' && b.Kategori !== UI.posKat) return false;
-      if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
-      return true;
-    });
-    grid.innerHTML = products.length === 0 ? `<div class="card text-muted">Barang tidak ditemukan.</div>` : products.map(b => renderPosProductCard(b, bill)).join('');
+    const products = getFilteredPosProducts(val);
+    grid.innerHTML = products.length === 0 ? `<div class="card text-muted">Barang tidak ditemukan pada filter ini.</div>` : products.map(b => renderPosProductCard(b, bill)).join('');
   }
 
   function onPosSearchKey(ev) {
@@ -7157,7 +7373,7 @@
   global.App = {
     navigateTo, closeModal, openSubPromptModal, confirmSubModal, closeSubModal,
     renderCurrentView, fmtJam, fmtHp, resolveKendaraanForJadwal,
-    setFilter, setSubTab, setPosKat,
+    setFilter, setSubTab, setPosKat, setPosFilter, resetPosFilters,
     onPosSearchInput, onPosSearchKey,
     selectProdUnit, addBarangToCart, stepBarangCard, openBillSwitcherModal,
     stepCartQty, setCartQty, setCartItemDiscount, removeCartItem,
@@ -7195,7 +7411,7 @@
     setPrinterPref, updateLiveStrukPreview, cetakTesStruk,
     openTemplateEditorModal, switchTemplateEditorTab, insertTemplateToken,
     updateTemplateEditorPreview, simpanTemplateEditor, resetTemplateEditor, tesCetakTemplateEditor,
-    saveSettingsForm, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
+    saveSettingsForm, savePengingatForm, togglePengingatChannel, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
     simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,
     ubahModeBackup, cadangkanSekarang, openGantiPinModal, submitGantiPin,
