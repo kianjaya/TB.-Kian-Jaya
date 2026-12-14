@@ -512,8 +512,46 @@
   }
 
   // ------------------------------------------------------------------------
-  // ROUTER SPA 0ms
+  // ROUTER SPA 0ms + PERSISTENSI MENU AKTIF SAAT REFRESH (F5)
   // ------------------------------------------------------------------------
+  const ROUTE_STORAGE_KEY = 'tb_kasirku_last_route_v2';
+
+  function saveLastRoute() {
+    try {
+      const payload = JSON.stringify({
+        page: UI.page || 'beranda',
+        stokTab: UI.stokTab,
+        piutangTab: UI.piutangTab,
+        pelangganTab: UI.pelangganTab,
+        absensiTab: UI.absensiTab,
+        settingsTab: UI.settingsTab
+      });
+      sessionStorage.setItem(ROUTE_STORAGE_KEY, payload);
+      localStorage.setItem(ROUTE_STORAGE_KEY, payload);
+    } catch (e) {}
+  }
+
+  function restoreLastRoute() {
+    try {
+      const raw = sessionStorage.getItem(ROUTE_STORAGE_KEY) || localStorage.getItem(ROUTE_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.page) return;
+      const validIds = MENU_DEFS.map(m => m.id).concat(['lainnya']);
+      if (validIds.indexOf(saved.page) > -1) {
+        const def = MENU_DEFS.find(m => m.id === saved.page);
+        if (!def || canAccessMenu(def)) {
+          UI.page = saved.page;
+        }
+      }
+      if (saved.stokTab) UI.stokTab = saved.stokTab;
+      if (saved.piutangTab) UI.piutangTab = saved.piutangTab;
+      if (saved.pelangganTab) UI.pelangganTab = saved.pelangganTab;
+      if (saved.absensiTab) UI.absensiTab = saved.absensiTab;
+      if (saved.settingsTab) UI.settingsTab = saved.settingsTab;
+    } catch (e) {}
+  }
+
   function navigateTo(pageId, opts) {
     opts = opts || {};
     if (pageId !== 'lainnya') {
@@ -538,6 +576,7 @@
     if (opts.stokTab) UI.stokTab = opts.stokTab;
     if (opts.piutangTab) UI.piutangTab = opts.piutangTab;
     if (opts.settingsTab) UI.settingsTab = opts.settingsTab;
+    saveLastRoute();
 
     _tabAnimState.isPageNav = true;
     renderChrome();
@@ -7044,6 +7083,7 @@
       _tabAnimState.prevIdx = btns.findIndex(b => b.classList.contains('active'));
     }
     UI[key] = val;
+    saveLastRoute();
     renderCurrentView();
   }
 
@@ -7054,6 +7094,7 @@
 
   function setPosFilter(key, val) {
     UI[key] = val;
+    saveLastRoute();
     renderCurrentView();
   }
 
@@ -7153,6 +7194,11 @@
   }
 
   function logout() {
+    try {
+      sessionStorage.removeItem(ROUTE_STORAGE_KEY);
+      localStorage.removeItem(ROUTE_STORAGE_KEY);
+    } catch (e) {}
+    UI.page = 'beranda';
     Store.setSession(null);
     $('app-root').hidden = true;
     $('login-root').hidden = false;
@@ -7224,7 +7270,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.7.8').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.7.9').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7277,7 +7323,8 @@
         clearTimeout(watchdogTimer);
         $('boot-overlay').hidden = true;
         $('app-root').hidden = false;
-        UI.navHistory = [UI.page || 'beranda'];
+        restoreLastRoute();
+        UI.navHistory = UI.page && UI.page !== 'beranda' ? ['beranda', UI.page] : ['beranda'];
         seedRootBackGuard(UI.page || 'beranda');
         renderChrome();
         renderCurrentView();
@@ -7297,7 +7344,8 @@
         $('boot-overlay').hidden = true;
         if (res && (res.ok || res.success) && Store.data) {
           $('app-root').hidden = false;
-          UI.navHistory = [UI.page || 'beranda'];
+          restoreLastRoute();
+          UI.navHistory = UI.page && UI.page !== 'beranda' ? ['beranda', UI.page] : ['beranda'];
           seedRootBackGuard(UI.page || 'beranda');
           renderChrome();
           renderCurrentView();
