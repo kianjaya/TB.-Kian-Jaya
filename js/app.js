@@ -25,8 +25,9 @@
 
     barangQ: '',
     barangKat: '',
+    barangMerek: '',
+    barangTipe: '',
     barangStok: '',
-    barangLok: '',
     selectedBarangIds: {},
     skuManualEdited: false,
 
@@ -960,8 +961,9 @@
     const q = String(UI.barangQ || '').toLowerCase().trim();
     return ((Store.data && Store.data.barang) || []).filter(b => {
       if (q && !(String(b.Nama || '').toLowerCase().includes(q) || String(b.Kode || '').toLowerCase().includes(q) || String(b.Merek || '').toLowerCase().includes(q) || String(b.Tipe || '').toLowerCase().includes(q) || String(b.Barcode || '').includes(q))) return false;
-      if (UI.barangKat && b.Kategori !== UI.barangKat) return false;
-      if (UI.barangLok && b.Lokasi !== UI.barangLok) return false;
+      if (UI.barangKat && String(b.Kategori || '') !== UI.barangKat) return false;
+      if (UI.barangMerek && String(b.Merek || '') !== UI.barangMerek) return false;
+      if (UI.barangTipe && String(b.Tipe || '') !== UI.barangTipe) return false;
       const st = toNum(b.Stok), mn = toNum(b.StokMin);
       if (UI.barangStok === 'TERSEDIA' && st <= mn) return false;
       if (UI.barangStok === 'MENIPIS' && !(st > 0 && st <= mn)) return false;
@@ -987,10 +989,18 @@
 
   function viewBarang() {
     const d = Store.data;
-    const s = d.pengaturan || {};
-    const kategoris = parseJsonList(s.opsi_kategori, []);
-    const lokasis = parseJsonList(s.opsi_lokasi, []);
-    const q = UI.barangQ.toLowerCase().trim();
+    const allBrg = d.barang || [];
+    const uniqVals = (baseList, field) => {
+      const seen = {};
+      const out = [];
+      (baseList || []).concat(allBrg.map(b => String(b[field] || '').trim())).forEach(v => {
+        if (v && !seen[v]) { seen[v] = true; out.push(v); }
+      });
+      return out;
+    };
+    const kategoris = uniqVals(getOpsiList('opsi_kategori'), 'Kategori');
+    const mereks = uniqVals(getOpsiList('opsi_merek'), 'Merek');
+    const tipes = uniqVals(getOpsiList('opsi_tipe'), 'Tipe');
 
     const filtered = getFilteredBarang();
     const selectedCount = getSelectedVisibleIds().length;
@@ -1015,20 +1025,24 @@
           <input id="search-barang-input" class="input" type="search" placeholder="Cari nama barang, kode SKU, atau scan barcode..." value="${esc(UI.barangQ)}" oninput="App.setFilter('barangQ', this.value)">
           <span class="kbd-hint">F2</span>
         </div>
-        <select class="input" style="width:auto;min-width:155px;flex:1 1 155px;" onchange="App.setFilter('barangKat', this.value)">
+        <select class="input" style="width:auto;min-width:140px;flex:1 1 140px;" onchange="App.setFilter('barangKat', this.value)">
           <option value="">Semua Kategori</option>
           ${kategoris.map(k => `<option value="${esc(k)}" ${UI.barangKat === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
         </select>
-        <select class="input" style="width:auto;min-width:155px;flex:1 1 155px;" onchange="App.setFilter('barangStok', this.value)">
+        <select class="input" style="width:auto;min-width:135px;flex:1 1 135px;" onchange="App.setFilter('barangMerek', this.value)">
+          <option value="">Semua Merek</option>
+          ${mereks.map(m => `<option value="${esc(m)}" ${UI.barangMerek === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
+        <select class="input" style="width:auto;min-width:135px;flex:1 1 135px;" onchange="App.setFilter('barangTipe', this.value)">
+          <option value="">Semua Tipe</option>
+          ${tipes.map(t => `<option value="${esc(t)}" ${UI.barangTipe === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+        </select>
+        <select class="input" style="width:auto;min-width:145px;flex:1 1 145px;" onchange="App.setFilter('barangStok', this.value)">
           <option value="" ${UI.barangStok === '' ? 'selected' : ''}>Semua Status Stok</option>
           <option value="TERSEDIA" ${UI.barangStok === 'TERSEDIA' ? 'selected' : ''}>Tersedia Aman</option>
           <option value="MENIPIS_HABIS" ${UI.barangStok === 'MENIPIS_HABIS' ? 'selected' : ''}>Menipis &amp; Habis</option>
           <option value="MENIPIS" ${UI.barangStok === 'MENIPIS' ? 'selected' : ''}>Menipis Saja</option>
           <option value="HABIS" ${UI.barangStok === 'HABIS' ? 'selected' : ''}>Habis (0)</option>
-        </select>
-        <select class="input" style="width:auto;min-width:155px;flex:1 1 155px;" onchange="App.setFilter('barangLok', this.value)">
-          <option value="">Semua Lokasi Rak</option>
-          ${lokasis.map(l => `<option value="${esc(l)}" ${UI.barangLok === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}
         </select>
       </div>
 
@@ -6927,7 +6941,7 @@
   // ========================================================================
   function setFilter(key, val) {
     UI[key] = val;
-    if (key === 'barangQ' || key === 'barangKat' || key === 'barangStok' || key === 'barangLok') {
+    if (key === 'barangQ' || key === 'barangKat' || key === 'barangMerek' || key === 'barangTipe' || key === 'barangStok') {
       pruneSelectedBarangToFiltered();
     }
     const activeEl = document.activeElement;
