@@ -10,6 +10,9 @@
   const STORAGE_SNAPSHOT = 'tb_kasirku_snapshot_v2';
   const STORAGE_QUEUE = 'tb_kasirku_offline_queue_v2';
   const STORAGE_BILLS = 'tb_kasirku_bills_v2';
+  const STORAGE_DEMO_SNAPSHOT = 'tb_kasirku_demo_snapshot_v2';
+  const STORAGE_DEMO_QUEUE = 'tb_kasirku_demo_offline_queue_v2';
+  const STORAGE_DEMO_BILLS = 'tb_kasirku_demo_bills_v2';
   const STORAGE_THEME = 'tb_kasirku_theme_v2';
 
   const _inflight = {};
@@ -305,15 +308,21 @@
     _lastActivityMs: Date.now(),
     listeners: [],
 
-    init: function () {
-      this.isDemoMode = !getApiUrl() && !hasGasIframeRuntime();
-      try {
-        const rawSes = localStorage.getItem(STORAGE_SESSION);
-        if (rawSes) this.session = JSON.parse(rawSes);
-      } catch (e) {}
+    _isDemoUser: function () {
+      return !!(this.session && this.session.user && this.session.user.demo);
+    },
+    _snapKey: function () { return this._isDemoUser() ? STORAGE_DEMO_SNAPSHOT : STORAGE_SNAPSHOT; },
+    _queueKey: function () { return this._isDemoUser() ? STORAGE_DEMO_QUEUE : STORAGE_QUEUE; },
+    _billsKey: function () { return this._isDemoUser() ? STORAGE_DEMO_BILLS : STORAGE_BILLS; },
 
+    _loadPartitionState: function () {
+      this.data = null;
+      this.queue = [];
+      this.bills = [];
+      this.activeBillIndex = 0;
+      this.dataVersion = '';
       try {
-        const rawSnap = localStorage.getItem(STORAGE_SNAPSHOT);
+        const rawSnap = localStorage.getItem(this._snapKey());
         if (rawSnap) this.data = JSON.parse(rawSnap);
       } catch (e) {}
 
@@ -323,12 +332,12 @@
       }
 
       try {
-        const rawQ = localStorage.getItem(STORAGE_QUEUE);
+        const rawQ = localStorage.getItem(this._queueKey());
         if (rawQ) this.queue = JSON.parse(rawQ) || [];
       } catch (e) { this.queue = []; }
 
       try {
-        const rawB = localStorage.getItem(STORAGE_BILLS);
+        const rawB = localStorage.getItem(this._billsKey());
         if (rawB) {
           const parsed = JSON.parse(rawB);
           this.bills = parsed.bills || [];
@@ -340,6 +349,16 @@
         this.bills = [this.newEmptyBill('Bill 1')];
         this.activeBillIndex = 0;
       }
+    },
+
+    init: function () {
+      this.isDemoMode = !getApiUrl() && !hasGasIframeRuntime();
+      try {
+        const rawSes = localStorage.getItem(STORAGE_SESSION);
+        if (rawSes) this.session = JSON.parse(rawSes);
+      } catch (e) {}
+
+      this._loadPartitionState();
 
       window.addEventListener('online', () => {
         this.isOnline = true;
@@ -370,7 +389,7 @@
 
     saveBills: function () {
       try {
-        localStorage.setItem(STORAGE_BILLS, JSON.stringify({
+        localStorage.setItem(this._billsKey(), JSON.stringify({
           bills: this.bills,
           active: this.activeBillIndex
         }));
@@ -379,25 +398,31 @@
 
     saveSnapshot: function () {
       if (!this.data) return;
-      try { localStorage.setItem(STORAGE_SNAPSHOT, JSON.stringify(this.data)); } catch (e) {}
+      try { localStorage.setItem(this._snapKey(), JSON.stringify(this.data)); } catch (e) {}
     },
 
     saveQueue: function () {
-      try { localStorage.setItem(STORAGE_QUEUE, JSON.stringify(this.queue)); } catch (e) {}
+      try { localStorage.setItem(this._queueKey(), JSON.stringify(this.queue)); } catch (e) {}
     },
 
     setSession: function (ses) {
+      const wasDemo = this._isDemoUser();
       this.session = ses;
+      const nowDemo = this._isDemoUser();
       try {
         if (ses) localStorage.setItem(STORAGE_SESSION, JSON.stringify(ses));
         else localStorage.removeItem(STORAGE_SESSION);
       } catch (e) {}
+      if (wasDemo !== nowDemo) {
+        this._loadPartitionState();
+      }
       this.notify();
     },
 
     clearCacheAndReload: async function () {
       try {
         localStorage.removeItem(STORAGE_SNAPSHOT);
+        localStorage.removeItem(STORAGE_DEMO_SNAPSHOT);
         localStorage.removeItem(STORAGE_SESSION);
         if (global.caches && global.caches.keys) {
           const keys = await global.caches.keys();

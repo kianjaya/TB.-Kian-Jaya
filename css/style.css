@@ -3015,6 +3015,24 @@ table.data-table {
   background: var(--border-subtle);
 }
 
+/* Spanduk Mode Demo Terisolasi (1x24 Jam) */
+.demo-mode-banner {
+  background: linear-gradient(90deg, #1E3A8A, #2563EB);
+  color: #FFFFFF;
+  padding: 7px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.demo-mode-banner[hidden] {
+  display: none !important;
+}
+
 /* --------------------------------------------------------------------------
    THERMAL RECEIPT & DOCUMENT PRINT ENGINE
    -------------------------------------------------------------------------- */

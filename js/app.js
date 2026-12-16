@@ -464,6 +464,20 @@
     return !!(Store.session && Store.session.user && (Store.session.user.Role === 'Admin' || Store.session.user.isAdmin));
   }
 
+  function isDemoAccount() {
+    return !!(Store.session && Store.session.user && Store.session.user.demo);
+  }
+
+  function fmtDemoRemaining(expRaw) {
+    if (!expRaw) return 'Belum dipakai (siap 1×24 jam saat login pertama)';
+    if (expRaw === 'LOCKED' || expRaw === '0') return '🔒 Dikunci Admin';
+    const ms = Number(expRaw) - Date.now();
+    if (isNaN(ms) || ms <= 0) return '⌛ Kedaluwarsa (perlu perpanjang 24 jam)';
+    const jam = Math.floor(ms / 3600000);
+    const mnt = Math.floor((ms % 3600000) / 60000);
+    return `🟢 Aktif — sisa ${jam} jam ${mnt} mnt`;
+  }
+
   function canAccessMenu(def) {
     if (def.adminOnly && !isAdmin()) return false;
     if (def.perm && !isAdmin()) {
@@ -599,9 +613,26 @@
     $('sidebar-avatar').textContent = initials;
     $('topbar-avatar').textContent = initials;
     $('sidebar-user-name').textContent = u.Nama;
-    $('sidebar-user-role').textContent = isAdmin() ? 'Administrator (Owner)' : 'Karyawan Kasir';
-    $('topbar-role').textContent = isAdmin() ? 'ADMIN TOKO (OWNER)' : 'KASIR COUNTER';
-    if ($('mob-role-badge')) $('mob-role-badge').textContent = isAdmin() ? 'OWNER' : 'KASIR';
+    $('sidebar-user-role').textContent = isDemoAccount()
+      ? (isAdmin() ? 'Admin Demo (Terisolasi)' : 'Demo Umum (Kasir)')
+      : (isAdmin() ? 'Administrator (Owner)' : 'Karyawan Kasir');
+    $('topbar-role').textContent = isDemoAccount()
+      ? (isAdmin() ? 'ADMIN DEMO' : 'DEMO UMUM')
+      : (isAdmin() ? 'ADMIN TOKO (OWNER)' : 'KASIR COUNTER');
+    if ($('mob-role-badge')) $('mob-role-badge').textContent = isDemoAccount() ? 'DEMO' : (isAdmin() ? 'OWNER' : 'KASIR');
+
+    const demoBanner = $('demo-mode-banner');
+    if (demoBanner) {
+      if (isDemoAccount()) {
+        demoBanner.hidden = false;
+        const expMs = Number(u.demoExp || s.demo_expire_at || 0);
+        const sisaMs = expMs ? Math.max(0, expMs - Date.now()) : 0;
+        const sisaTxt = expMs ? `Sisa akses: ${Math.floor(sisaMs / 3600000)} jam ${Math.floor((sisaMs % 3600000) / 60000)} mnt` : 'Berlaku 1×24 jam';
+        $('demo-mode-banner-text').textContent = `🧪 MODE DEMO (${u.Nama}) — Database Spreadsheet Terpisah • ${sisaTxt}`;
+      } else {
+        demoBanner.hidden = true;
+      }
+    }
 
     const nowDt = new Date();
     const hariNama = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -2916,39 +2947,51 @@
           </form>
 
           <div style="display:flex;flex-direction:column;gap:14px;">
-            <div class="card">
-              <div class="card-head">
-                <div><h3>Token API Rahasia (Fonnte WA)</h3><p>Tersimpan aman di Script Properties server.</p></div>
-                <span class="badge ${s.fonnte_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.fonnte_ada === '1' ? 'Terpasang' : 'Kosong'}</span>
+            ${isDemoAccount() ? `
+              <div class="card">
+                <div class="card-head">
+                  <div><h3>🔒 API Rahasia &amp; Kredensial Toko Asli</h3><p>Dinonaktifkan pada Akun Demo.</p></div>
+                  <span class="badge badge-warning">Terkunci (Mode Demo)</span>
+                </div>
+                <p class="text-muted" style="margin:0;font-size:13px;line-height:1.5;">
+                  Demi keamanan, Akun Demo diblokir dari membaca atau mengubah Token Fonnte WA, Google OAuth Client ID, maupun mengirim pesan menggunakan kuota API toko asli.
+                </p>
               </div>
-              ${s.fonnte_mask ? `<div style="padding:10px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:12px;font-family:var(--font-mono);font-size:13px;">Token: <b>${esc(s.fonnte_mask)}</b></div>` : ''}
-              <div class="form-group"><label>Token Fonnte Baru</label><input id="inp-fonnte-token" type="password" class="input" placeholder="Tempel token API Fonnte..." autocomplete="off"></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" onclick="App.simpanTokenFonnte()">🔐 Simpan Token</button>
-                <button type="button" class="btn" onclick="App.tesKirimFonnte()">📲 WA Uji</button>
-                ${s.fonnte_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusTokenFonnte()">Hapus</button>` : ''}
+            ` : `
+              <div class="card">
+                <div class="card-head">
+                  <div><h3>Token API Rahasia (Fonnte WA)</h3><p>Tersimpan aman di Script Properties server.</p></div>
+                  <span class="badge ${s.fonnte_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.fonnte_ada === '1' ? 'Terpasang' : 'Kosong'}</span>
+                </div>
+                ${s.fonnte_mask ? `<div style="padding:10px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:12px;font-family:var(--font-mono);font-size:13px;">Token: <b>${esc(s.fonnte_mask)}</b></div>` : ''}
+                <div class="form-group"><label>Token Fonnte Baru</label><input id="inp-fonnte-token" type="password" class="input" placeholder="Tempel token API Fonnte..." autocomplete="off"></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" onclick="App.simpanTokenFonnte()">🔐 Simpan Token</button>
+                  <button type="button" class="btn" onclick="App.tesKirimFonnte()">📲 WA Uji</button>
+                  ${s.fonnte_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusTokenFonnte()">Hapus</button>` : ''}
+                </div>
               </div>
-            </div>
 
-            <div class="card">
-              <div class="card-head">
-                <div><h3>Sign in with Google (Google OAuth)</h3><p>Izinkan Admin &amp; Karyawan terdaftar masuk 1-klik dengan akun Google.</p></div>
-                <span class="badge ${s.google_oauth_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.google_oauth_ada === '1' ? 'Aktif' : 'Nonaktif'}</span>
+              <div class="card">
+                <div class="card-head">
+                  <div><h3>Sign in with Google (Google OAuth)</h3><p>Izinkan Admin &amp; Karyawan terdaftar masuk 1-klik dengan akun Google.</p></div>
+                  <span class="badge ${s.google_oauth_ada === '1' ? 'badge-success' : 'badge-neutral'}">${s.google_oauth_ada === '1' ? 'Aktif' : 'Nonaktif'}</span>
+                </div>
+                ${s.google_client_id ? `<div style="padding:9px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:10px;font-family:var(--font-mono);font-size:12px;word-break:break-all;">Client ID: <b>${esc(s.google_client_id)}</b></div>` : ''}
+                <div class="form-group">
+                  <label>Google OAuth Client ID (Web Application)</label>
+                  <input id="inp-google-client-id" type="text" class="input" placeholder="1234567890-xxxx.apps.googleusercontent.com" value="${esc(s.google_client_id || '')}" autocomplete="off">
+                </div>
+                <div style="padding:9px 11px;border-radius:8px;background:var(--bg-elevated);font-size:12px;color:var(--text-secondary);margin-bottom:12px;line-height:1.5;">
+                  Di Google Cloud Console → <b>Credentials → OAuth 2.0 Client ID (Web)</b>, tambahkan domain ini ke <b>Authorized JavaScript origins</b>:<br>
+                  <code style="font-family:var(--font-mono);color:var(--primary);">${esc(window.location.origin)}</code>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" onclick="App.simpanGoogleClientId()">🔐 Simpan Client ID</button>
+                  ${s.google_oauth_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusGoogleClientId()">Hapus</button>` : ''}
+                </div>
               </div>
-              ${s.google_client_id ? `<div style="padding:9px 12px;background:var(--bg-elevated);border-radius:8px;margin-bottom:10px;font-family:var(--font-mono);font-size:12px;word-break:break-all;">Client ID: <b>${esc(s.google_client_id)}</b></div>` : ''}
-              <div class="form-group">
-                <label>Google OAuth Client ID (Web Application)</label>
-                <input id="inp-google-client-id" type="text" class="input" placeholder="1234567890-xxxx.apps.googleusercontent.com" value="${esc(s.google_client_id || '')}" autocomplete="off">
-              </div>
-              <div style="padding:9px 11px;border-radius:8px;background:var(--bg-elevated);font-size:12px;color:var(--text-secondary);margin-bottom:12px;line-height:1.5;">
-                Di Google Cloud Console → <b>Credentials → OAuth 2.0 Client ID (Web)</b>, tambahkan domain ini ke <b>Authorized JavaScript origins</b>:<br>
-                <code style="font-family:var(--font-mono);color:var(--primary);">${esc(window.location.origin)}</code>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" onclick="App.simpanGoogleClientId()">🔐 Simpan Client ID</button>
-                ${s.google_oauth_ada === '1' ? `<button type="button" class="btn btn-danger" onclick="App.hapusGoogleClientId()">Hapus</button>` : ''}
-              </div>
-            </div>
+            `}
           </div>
         </div>
       ` : ''}
@@ -3010,48 +3053,60 @@
 
       ${UI.settingsTab === 'migrasi' ? `
         <div class="card">
-          <div class="card-head">
-            <div>
-              <h3>Migrasi &amp; Delta-Sync Database dari Spreadsheet Lama</h3>
-              <p>Spreadsheet lama hanya dibaca. Pencocokan berbasis nama header, idempoten tanpa duplikat, dan tidak menimpa data baru.</p>
+          ${isDemoAccount() ? `
+            <div class="card-head">
+              <div><h3>🔒 Migrasi Database Dikunci pada Akun Demo</h3><p>Akun Demo tidak diizinkan mengakses atau memigrasikan Spreadsheet eksternal.</p></div>
+              <span class="badge badge-warning">Mode Demo</span>
             </div>
-          </div>
-          <div class="form-group">
-            <label>URL atau ID Google Spreadsheet Lama</label>
-            <input id="inp-migrasi-url" class="input" placeholder="https://docs.google.com/spreadsheets/d/1AbCdEf.../edit" value="${esc(UI.migrasiSourceUrl)}">
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
-            <button type="button" class="btn" onclick="App.jalankanMigrasi(true)">🔍 1. Pindai (Dry-Run)</button>
-            <button type="button" class="btn btn-primary" onclick="App.jalankanMigrasi(false)">🚀 2. Eksekusi Impor</button>
-          </div>
-          ${UI.migrasiResult ? renderMigrasiResultHtml(UI.migrasiResult) : ''}
+          ` : `
+            <div class="card-head">
+              <div>
+                <h3>Migrasi &amp; Delta-Sync Database dari Spreadsheet Lama</h3>
+                <p>Spreadsheet lama hanya dibaca. Pencocokan berbasis nama header, idempoten tanpa duplikat, dan tidak menimpa data baru.</p>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>URL atau ID Google Spreadsheet Lama</label>
+              <input id="inp-migrasi-url" class="input" placeholder="https://docs.google.com/spreadsheets/d/1AbCdEf.../edit" value="${esc(UI.migrasiSourceUrl)}">
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+              <button type="button" class="btn" onclick="App.jalankanMigrasi(true)">🔍 1. Pindai (Dry-Run)</button>
+              <button type="button" class="btn btn-primary" onclick="App.jalankanMigrasi(false)">🚀 2. Eksekusi Impor</button>
+            </div>
+            ${UI.migrasiResult ? renderMigrasiResultHtml(UI.migrasiResult) : ''}
+          `}
         </div>
       ` : ''}
 
       ${UI.settingsTab === 'cadangan' ? `
         <div class="grid-2col" style="margin-bottom:16px;">
           <div class="card">
-            <div class="card-head"><div><h3>Database Spreadsheet &amp; Cadangan Drive</h3><p>Buka langsung Google Sheets database utama atau buat salinan cadangan.</p></div></div>
-            <div class="form-group">
-              <label>Mode Pencadangan Otomatis</label>
-              <select id="sel-backup-mode" class="input" onchange="App.ubahModeBackup(this.value)">
-                <option value="satu" ${s.backup_mode === 'satu' ? 'selected' : ''}>Satu Berkas Terbaru (Backup_Kasir_Terbaru)</option>
-                <option value="harian" ${s.backup_mode === 'harian' ? 'selected' : ''}>Salinan Harian Bertanggal</option>
-                <option value="mati" ${s.backup_mode === 'mati' ? 'selected' : ''}>Nonaktif</option>
-              </select>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-success" onclick="App.bukaSpreadsheet()">📊 Buka Spreadsheet ↗</button>
-              <button type="button" class="btn btn-primary" onclick="App.cadangkanSekarang()">☁ Cadangkan Sekarang</button>
-              <button type="button" class="btn" onclick="App.openGantiPinModal()">🔑 Ganti PIN Saya</button>
-            </div>
+            <div class="card-head"><div><h3>Database Spreadsheet &amp; Cadangan Drive</h3><p>${isDemoAccount() ? 'Terkunci pada Mode Demo demi keamanan database toko asli.' : 'Buka langsung Google Sheets database utama atau buat salinan cadangan.'}</p></div></div>
+            ${isDemoAccount() ? `
+              <p class="text-muted" style="font-size:13px;margin:0 0 12px;">🔒 Akses Spreadsheet &amp; Cadangan Google Drive toko asli dinonaktifkan pada Akun Demo.</p>
+              <button type="button" class="btn" onclick="App.openGantiPinModal()">🔑 Ganti PIN Demo</button>
+            ` : `
+              <div class="form-group">
+                <label>Mode Pencadangan Otomatis</label>
+                <select id="sel-backup-mode" class="input" onchange="App.ubahModeBackup(this.value)">
+                  <option value="satu" ${s.backup_mode === 'satu' ? 'selected' : ''}>Satu Berkas Terbaru (Backup_Kasir_Terbaru)</option>
+                  <option value="harian" ${s.backup_mode === 'harian' ? 'selected' : ''}>Salinan Harian Bertanggal</option>
+                  <option value="mati" ${s.backup_mode === 'mati' ? 'selected' : ''}>Nonaktif</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-success" onclick="App.bukaSpreadsheet()">📊 Buka Spreadsheet ↗</button>
+                <button type="button" class="btn btn-primary" onclick="App.cadangkanSekarang()">☁ Cadangkan Sekarang</button>
+                <button type="button" class="btn" onclick="App.openGantiPinModal()">🔑 Ganti PIN Saya</button>
+              </div>
+            `}
           </div>
 
           <div class="card">
             <div class="card-head"><div><h3>Status Sinkronisasi &amp; Ketahanan</h3><p>Telemetri koneksi REST API &amp; antrean mutasi lokal.</p></div></div>
             <div style="display:grid;gap:8px;font-size:13.5px;margin-bottom:14px;">
               <div style="display:flex;justify-content:space-between;"><span>Status Jaringan</span><b>${Store.isOnline ? '🟢 Online' : '🟠 Offline'}</b></div>
-              <div style="display:flex;justify-content:space-between;"><span>Mode Backend</span><b>${Store.isDemoMode ? 'Pratinjau Lokal' : 'Google Apps Script API'}</b></div>
+              <div style="display:flex;justify-content:space-between;"><span>Mode Backend</span><b>${Store.isDemoMode ? 'Pratinjau Lokal' : (isDemoAccount() ? 'Google Apps Script (DB Demo Terpisah)' : 'Google Apps Script API')}</b></div>
               <div style="display:flex;justify-content:space-between;"><span>Antrean Offline</span><b class="tnum">${Store.queue.length} mutasi</b></div>
               <div style="display:flex;justify-content:space-between;"><span>Respons Server</span><b class="tnum">${Store.lastSyncMs || 0} ms</b></div>
             </div>
@@ -3061,6 +3116,39 @@
             </div>
           </div>
         </div>
+
+        ${!isDemoAccount() && isAdmin() ? `
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head">
+              <div>
+                <h3>🧪 Kontrol Akun &amp; Database Demo (Batas 1×24 Jam)</h3>
+                <p>Spreadsheet Demo terpisah 100% dari database asli. Akun Demo diblokir dari API rahasia, Fonnte, Google OAuth, Backup &amp; Migrasi.</p>
+              </div>
+              <span class="badge ${s.demo_configured === '1' ? 'badge-success' : 'badge-warning'}">${s.demo_configured === '1' ? 'DB Demo Siap' : 'Belum Disiapkan'}</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-bottom:12px;">
+              <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
+                <div class="fw-700">Admin Demo (Role Admin)</div>
+                <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_admin_email || 'admindemo@kianjaya.co.id')} • PIN: <b>123456</b></div>
+                <div class="text-muted">${esc(fmtDemoRemaining(s.demo_admin_exp))}</div>
+              </div>
+              <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
+                <div class="fw-700">Demo Umum (Role Kasir)</div>
+                <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_umum_email || 'demoumum@kianjaya.co.id')} • PIN: <b>123456</b></div>
+                <div class="text-muted">${esc(fmtDemoRemaining(s.demo_umum_exp))}</div>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${s.demo_configured !== '1' ? `<button type="button" class="btn btn-primary" onclick="App.kontrolDemo('setup')">🧪 Siapkan Database Demo</button>` : ''}
+              <button type="button" class="btn btn-primary" onclick="App.kontrolDemo('perpanjang')">⏱ Aktifkan / Perpanjang 1×24 Jam</button>
+              <button type="button" class="btn btn-danger" onclick="App.kontrolDemo('kunci')">🔒 Kunci Akses Demo</button>
+              ${s.demo_configured === '1' ? `<button type="button" class="btn" onclick="App.kontrolDemo('reset_data')">♻ Reset Isi DB Demo</button>` : ''}
+              ${s.demo_spreadsheet_url ? `<a class="btn btn-success" href="${esc(s.demo_spreadsheet_url)}" target="_blank" rel="noopener">📊 Buka Spreadsheet Demo ↗</a>` : ''}
+            </div>
+          </div>
+        ` : ''}
 
         <div class="card" style="padding:0;overflow:hidden;">
           <div style="padding:14px 18px;border-bottom:1px solid var(--border-subtle);"><h3 style="font-size:16px;">Log Aktivitas Terbaru</h3></div>
@@ -7131,6 +7219,53 @@
     }
   }
 
+  async function kontrolDemo(mode, target) {
+    const run = async () => {
+      toast('Memproses kontrol Database Demo...', 'info');
+      const res = await Store.callServer('demo.kontrol', { mode, target: target || 'SEMUA' });
+      if (res && (res.ok || res.success)) {
+        const d = res.data || {};
+        if (Store.data && Store.data.pengaturan) {
+          if (d.spreadsheetUrl) {
+            Store.data.pengaturan.demo_configured = '1';
+            Store.data.pengaturan.demo_spreadsheet_url = d.spreadsheetUrl;
+          }
+          if (d.adminExp !== undefined) Store.data.pengaturan.demo_admin_exp = d.adminExp;
+          if (d.umumExp !== undefined) Store.data.pengaturan.demo_umum_exp = d.umumExp;
+          Store.saveSnapshot();
+        }
+        toast(res.pesan || 'Kontrol Demo berhasil!', 'success');
+        renderCurrentView();
+      } else {
+        toast((res && res.pesan) || 'Gagal memproses kontrol Demo.', 'danger');
+      }
+    };
+
+    if (mode === 'reset_data') {
+      openSubPromptModal({
+        mode: 'confirm',
+        danger: true,
+        title: 'Reset Isi Database Demo',
+        message: 'Hapus seluruh data percobaan di Spreadsheet Demo dan kembalikan ke data contoh awal? (Database toko asli tidak disentuh sama sekali.)',
+        confirmText: '♻ Ya, Reset DB Demo',
+        onConfirm: run
+      });
+      return;
+    }
+    if (mode === 'kunci') {
+      openSubPromptModal({
+        mode: 'confirm',
+        danger: true,
+        title: 'Kunci Akses Akun Demo',
+        message: 'Kunci Admin Demo & Demo Umum sekarang? Semua sesi demo yang sedang aktif akan langsung keluar.',
+        confirmText: '🔒 Kunci Sekarang',
+        onConfirm: run
+      });
+      return;
+    }
+    await run();
+  }
+
   async function ubahModeBackup(mode) {
     await Store.enqueueOrSend('pengaturan.simpan', { settings: { backup_mode: mode } }, (snap) => {
       snap.pengaturan.backup_mode = mode;
@@ -7424,7 +7559,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.8.0').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.0').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7707,7 +7842,7 @@
     saveSettingsForm, savePengingatForm, togglePengingatChannel, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
     simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte, simpanGoogleClientId, hapusGoogleClientId,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,
-    ubahModeBackup, cadangkanSekarang, openGantiPinModal, submitGantiPin,
+    ubahModeBackup, cadangkanSekarang, kontrolDemo, openGantiPinModal, submitGantiPin,
     syncCrm, toggleCrmOptOut, openBlastWaModal, submitBlastWa,
     forceSync, loadAllHistory, logout
   };
