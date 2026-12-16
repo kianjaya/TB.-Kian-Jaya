@@ -3033,6 +3033,30 @@ table.data-table {
   display: none !important;
 }
 
+/* Kotak Error Login Responsif (anti teks keluar layar HP) */
+.login-error-box {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.login-error-box[hidden] {
+  display: none !important;
+}
+
 /* --------------------------------------------------------------------------
    THERMAL RECEIPT & DOCUMENT PRINT ENGINE
    -------------------------------------------------------------------------- */
@@ -3064,5 +3088,76 @@ table.data-table {
     height: auto !important;
     display: block !important;
     image-rendering: pixelated;
+  }
+  #print-area .thermal-print-doc {
+    width: 72mm !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 1.5mm 1mm 4mm !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    font-family: 'Consolas', 'Lucida Console', 'DejaVu Sans Mono', 'Courier New', monospace !important;
+    font-weight: 600 !important;
+    line-height: 1.32 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  #print-area .thermal-print-doc.w58 {
+    width: 48mm !important;
+  }
+  #print-area .tp-bold {
+    font-weight: 800 !important;
+  }
+  #print-area .tp-line {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    margin-bottom: 1.5px !important;
+    color: #000000 !important;
+  }
+  #print-area .tp-lr {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: flex-start !important;
+    gap: 6px !important;
+    margin-bottom: 1.5px !important;
+    color: #000000 !important;
+  }
+  #print-area .tp-l {
+    flex: 1 1 auto !important;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
+  #print-area .tp-r {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+  #print-area .tp-dash {
+    border-top: 1.5px dashed #000000 !important;
+    margin: 4px 0 !important;
+  }
+  #print-area .tp-ddash {
+    border-top: 2px solid #000000 !important;
+    margin: 4px 0 !important;
+  }
+  #print-area .tp-box-wrap {
+    text-align: center !important;
+    margin: 5px 0 3px !important;
+  }
+  #print-area .tp-box {
+    display: inline-block !important;
+    background: #000000 !important;
+    color: #FFFFFF !important;
+    font-weight: 800 !important;
+    padding: 2px 10px !important;
+    border: 1.5px solid #000000 !important;
+  }
+  #print-area .tp-qr {
+    text-align: center !important;
+    margin: 5px 0 2px !important;
+  }
+  #print-area .tp-qr-cap {
+    font-size: 0.78em !important;
+    color: #000000 !important;
+    margin-top: 2px !important;
   }
 }

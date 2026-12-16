@@ -608,34 +608,35 @@
     const force80 = !!(data && (data.IS_SURAT_JALAN || data.IS_KWITANSI));
     const kertas = force80 ? '80' : String(opts.kertas || '80');
     const huruf = Math.min(200, Math.max(50, Number(opts.huruf || 100)));
-    const widthPx = kertas === '58' ? 384 : 576;
-    const pad = kertas === '58' ? 10 : 16;
+    const widthPx = kertas === '58' ? 576 : 864;
+    const pad = kertas === '58' ? 16 : 24;
     const innerW = widthPx - pad * 2;
-    const baseFont = Math.round((kertas === '58' ? 20 : 24) * (huruf / 100));
-    const lineH = Math.round(baseFont * 1.35);
+    const baseFont = Math.round((kertas === '58' ? 28 : 34) * (huruf / 100));
+    const lineH = Math.round(baseFont * 1.38);
+    const monoStack = '"Consolas", "DejaVu Sans Mono", "Lucida Console", "Courier New", monospace';
 
     const ast = compileThermalAst(data, opts);
     const measureCv = document.createElement('canvas');
     const mCtx = measureCv.getContext('2d');
     const cmds = [];
-    let y = pad + 4;
+    let y = pad + 6;
 
     const addAligned = (txt, align, bold, scaleMul) => {
       const fSize = Math.round(baseFont * (scaleMul || 1));
-      const font = (bold ? '700 ' : '500 ') + fSize + 'px "Courier New", monospace';
+      const font = (bold ? '800 ' : '600 ') + fSize + 'px ' + monoStack;
       mCtx.font = font;
       wrapTextCanvas(mCtx, txt, innerW).forEach(ln => {
         cmds.push({ t: align || 'left', txt: ln, y: y + fSize, font: font });
-        y += Math.round(fSize * 1.35);
+        y += Math.round(fSize * 1.38);
       });
     };
 
     const addLR = (left, right, bold, scaleMul) => {
       const fSize = Math.round(baseFont * (scaleMul || 1));
-      const font = (bold ? '700 ' : '500 ') + fSize + 'px "Courier New", monospace';
+      const font = (bold ? '800 ' : '600 ') + fSize + 'px ' + monoStack;
       mCtx.font = font;
-      const rW = mCtx.measureText(String(right)).width + 12;
-      const lLines = wrapTextCanvas(mCtx, String(left), Math.max(80, innerW - rW));
+      const rW = mCtx.measureText(String(right)).width + 18;
+      const lLines = wrapTextCanvas(mCtx, String(left), Math.max(120, innerW - rW));
       lLines.forEach((ln, idx) => {
         cmds.push({
           t: 'lr',
@@ -644,7 +645,7 @@
           y: y + fSize,
           font: font
         });
-        y += Math.round(fSize * 1.35);
+        y += Math.round(fSize * 1.38);
       });
     };
 
@@ -700,16 +701,16 @@
         if (c.right) { ctx.textAlign = 'right'; ctx.fillText(c.right, widthPx - pad, c.y); }
       } else if (c.t === 'dash') {
         ctx.save();
-        if (!c.double) ctx.setLineDash([6, 4]);
-        ctx.lineWidth = c.double ? 3 : 2;
+        if (!c.double) ctx.setLineDash([10, 6]);
+        ctx.lineWidth = c.double ? 4 : 3;
         ctx.beginPath(); ctx.moveTo(pad, c.y); ctx.lineTo(widthPx - pad, c.y); ctx.stroke();
         ctx.restore();
       } else if (c.t === 'box') {
-        ctx.font = '700 ' + baseFont + 'px "Courier New", monospace';
-        const tw = ctx.measureText(c.txt).width + 28;
+        ctx.font = '800 ' + baseFont + 'px ' + monoStack;
+        const tw = ctx.measureText(c.txt).width + 36;
         const bx = (widthPx - tw) / 2;
         ctx.fillStyle = '#000000'; ctx.fillRect(bx, c.y, tw, c.h);
-        ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.fillText(c.txt, widthPx / 2, c.y + baseFont + 3);
+        ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.fillText(c.txt, widthPx / 2, c.y + baseFont + 4);
         ctx.fillStyle = '#000000';
       } else if (c.t === 'qr' || c.t === 'bar') {
         const dx = Math.round((widthPx - c.cv.width) / 2);
@@ -721,7 +722,7 @@
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-      const bw = lum < 175 ? 0 : 255;
+      const bw = lum < 215 ? 0 : 255;
       d[i] = bw; d[i + 1] = bw; d[i + 2] = bw; d[i + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
@@ -733,22 +734,77 @@
   }
 
   // ------------------------------------------------------------------------
-  // 5. CETAK BROWSER, WEB BLUETOOTH ESC/POS, RAWBT, UNDUH PNG & WHATSAPP
+  // 5. CETAK BROWSER (VEKTOR HITAM PEKAT 203 DPI), BLUETOOTH, RAWBT & PNG
   // ------------------------------------------------------------------------
+  function renderThermalPrintHtml(data, opts) {
+    opts = opts || {};
+    const force80 = !!(data && (data.IS_SURAT_JALAN || data.IS_KWITANSI));
+    const kertas = force80 ? '80' : String(opts.kertas || '80');
+    const huruf = Math.min(200, Math.max(50, Number(opts.huruf || 100)));
+    const ptBase = Math.round((kertas === '58' ? 9.5 : 10.5) * (huruf / 100) * 10) / 10;
+    const ast = compileThermalAst(data, opts);
+
+    const rowsHtml = ast.map(node => {
+      if (node.type === 'dash') {
+        return '<div class="tp-dash"></div>';
+      }
+      if (node.type === 'doubleDash') {
+        return '<div class="tp-ddash"></div>';
+      }
+      if (node.type === 'feed') {
+        return '<div style="height:10px;"></div>';
+      }
+      if (node.type === 'cut') {
+        return '';
+      }
+      if (node.type === 'box') {
+        return `<div class="tp-box-wrap"><span class="tp-box">${esc(node.text)}</span></div>`;
+      }
+      if (node.type === 'qr') {
+        if (!global.QrHmac) return '';
+        const qrSz = kertas === '58' ? 120 : 148;
+        return `<div class="tp-qr"><img src="${global.QrHmac.qrDataUrl(node.url, qrSz)}" alt="QR" style="width:${kertas === '58' ? '26mm' : '32mm'};height:${kertas === '58' ? '26mm' : '32mm'};image-rendering:pixelated;"><div class="tp-qr-cap">${esc(node.caption)}</div></div>`;
+      }
+      if (node.type === 'bar') {
+        if (!global.QrHmac) return '';
+        const barCv = global.QrHmac.renderBarcodeCanvas(node.code, 42);
+        return `<div class="tp-qr"><img src="${barCv.toDataURL('image/png')}" alt="Barcode" style="max-width:100%;height:11mm;image-rendering:pixelated;"></div>`;
+      }
+      if (node.type === 'lr') {
+        return `<div class="tp-lr ${node.bold ? 'tp-bold' : ''}" style="font-size:${node.scale}em;"><span class="tp-l">${esc(node.left)}</span><span class="tp-r">${esc(node.right)}</span></div>`;
+      }
+      return `<div class="tp-line ${node.bold ? 'tp-bold' : ''}" style="text-align:${node.align};font-size:${node.scale}em;">${esc(node.text)}</div>`;
+    }).join('');
+
+    return `<div class="thermal-print-doc ${kertas === '58' ? 'w58' : 'w80'}" style="font-size:${ptBase}pt;">${rowsHtml}</div>`;
+  }
+
   function printBrowser(data, opts) {
-    const cv = renderMonochromeCanvas(data, opts);
-    const url = cv.toDataURL('image/png');
     let area = document.getElementById('print-area');
     if (!area) {
       area = document.createElement('div');
       area.id = 'print-area';
       document.body.appendChild(area);
     }
-    area.innerHTML = `<img class="thermal-bitmap" src="${url}" alt="Struk Thermal">`;
-    const imgEl = area.querySelector('img');
-    imgEl.onload = () => {
-      window.print();
+    area.innerHTML = renderThermalPrintHtml(data, opts);
+    const imgs = Array.from(area.querySelectorAll('img'));
+    const doPrint = () => { setTimeout(() => window.print(), 60); };
+    if (!imgs.length) {
+      doPrint();
+      return;
+    }
+    let loaded = 0;
+    let done = false;
+    const check = () => {
+      if (done) return;
+      loaded++;
+      if (loaded >= imgs.length) { done = true; doPrint(); }
     };
+    imgs.forEach(img => {
+      if (img.complete) check();
+      else { img.onload = check; img.onerror = check; }
+    });
+    setTimeout(() => { if (!done) { done = true; doPrint(); } }, 500);
   }
 
   async function downloadPng(data, opts) {

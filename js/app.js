@@ -6171,19 +6171,114 @@
     });
   }
 
-  async function selesaikanPengingat(id) {
-    const nextDate = prompt('Tandai selesai! Masukkan tanggal jadwal berikutnya (YYYY-MM-DD) atau kosongkan jika tidak dijadwalkan ulang:', '');
-    if (nextDate === null) return;
-    await Store.enqueueOrSend('pengingat.selesai', { ID: id, BerikutJatuhTempo: nextDate.trim() }, (snap) => {
+  function addDateOffset(isoDate, years, months) {
+    const baseStr = String(isoDate || todayStr()).slice(0, 10);
+    const parts = baseStr.split('-').map(Number);
+    const d = (parts.length === 3 && !isNaN(parts[0]))
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date();
+    if (years) d.setFullYear(d.getFullYear() + years);
+    if (months) d.setMonth(d.getMonth() + months);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function selesaikanPengingat(id) {
+    const j = (Store.data.jadwalPengingat || []).find(x => x.ID === id);
+    if (!j) return;
+    const k = resolveKendaraanForJadwal(j);
+    const jenisLow = String(j.Jenis || '').toLowerCase();
+    const judulLow = String(j.Judul || '').toLowerCase();
+    const isPajak5 = /5\s*tahun|ganti\s*plat/i.test(judulLow);
+    const isPajak = jenisLow.indexOf('pajak') > -1 || judulLow.indexOf('pajak') > -1 || judulLow.indexOf('stnk') > -1;
+    const isKir = jenisLow.indexOf('kir') > -1 || judulLow.indexOf('kir') > -1;
+
+    const baseDate = String(j.JatuhTempo || todayStr()).slice(0, 10);
+    const defaultNext = isPajak5
+      ? addDateOffset(baseDate, 5, 0)
+      : (isPajak ? addDateOffset(baseDate, 1, 0) : (isKir ? addDateOffset(baseDate, 0, 6) : addDateOffset(baseDate, 0, 3)));
+    const defaultAutoLabel = isPajak5
+      ? 'Otomatis +5 Tahun (Pajak 5 Tahunan / Ganti Plat)'
+      : (isPajak ? 'Otomatis +1 Tahun (Pengingat Pajak Tahunan STNK)' : (isKir ? 'Otomatis +6 Bulan (Uji KIR Berkala)' : 'Otomatis +3 Bulan (Servis Berkala)'));
+
+    openModal('Tandai Jadwal Selesai', `
+      <div style="padding:12px 14px;border-radius:10px;background:var(--success-bg);border:1px solid var(--success-border);margin-bottom:14px;">
+        <div class="fw-700" style="font-size:15px;">${esc(k.Nama)} <span class="text-muted" style="font-weight:500;">(${esc(k.NoPolisi)})</span></div>
+        <div style="font-size:13px;margin-top:3px;">${esc(j.Jenis || 'Pengingat')} • <b>${esc(j.Judul)}</b></div>
+        <div class="text-muted" style="font-size:12px;margin-top:2px;">Jatuh Tempo Saat Ini: <b>${fmtDate(baseDate)}</b>${toNum(j.Estimasi) > 0 ? ' • Est. ' + rp(j.Estimasi) : ''}</div>
+      </div>
+
+      <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);margin-bottom:12px;cursor:pointer;">
+        <input type="checkbox" id="png-sel-repeat" checked onchange="App.toggleSelesaiRepeat(this.checked)" style="width:18px;height:18px;margin-top:2px;accent-color:var(--primary);flex-shrink:0;">
+        <div style="font-size:13px;line-height:1.45;">
+          <b>🔁 Jadwalkan Ulang Otomatis (Tanpa Isi Ulang Manual)</b>
+          <div class="text-muted" style="font-size:12px;">${esc(defaultAutoLabel)} — data kendaraan, judul &amp; estimasi biaya otomatis disalin.</div>
+        </div>
+      </label>
+
+      <div id="png-sel-next-wrap">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+          <button type="button" class="btn btn-sm" onclick="App.setSelesaiNextPreset('${esc(baseDate)}', 1, 0)">+1 Tahun (Pajak)</button>
+          <button type="button" class="btn btn-sm" onclick="App.setSelesaiNextPreset('${esc(baseDate)}', 5, 0)">+5 Tahun</button>
+          <button type="button" class="btn btn-sm" onclick="App.setSelesaiNextPreset('${esc(baseDate)}', 0, 6)">+6 Bulan</button>
+          <button type="button" class="btn btn-sm" onclick="App.setSelesaiNextPreset('${esc(baseDate)}', 0, 3)">+3 Bulan</button>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Tanggal Jadwal Berikutnya *</label>
+            <input id="png-sel-next-date" type="date" class="input" value="${esc(defaultNext)}">
+          </div>
+          <div class="form-group">
+            <label>Estimasi Biaya Berikutnya (Rp)</label>
+            <input id="png-sel-next-est" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${toNum(j.Estimasi) ? fmtRibuan(j.Estimasi) : ''}" placeholder="0">
+          </div>
+        </div>
+      </div>
+    `, `
+      <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      <button type="button" id="btn-submit-selesai-png" class="btn btn-primary" onclick="App.submitSelesaikanPengingat('${esc(j.ID)}')">✓ Selesai &amp; Buat Jadwal Berikutnya</button>
+    `);
+  }
+
+  function toggleSelesaiRepeat(checked) {
+    if ($('png-sel-next-wrap')) $('png-sel-next-wrap').hidden = !checked;
+    if ($('btn-submit-selesai-png')) {
+      $('btn-submit-selesai-png').textContent = checked ? '✓ Selesai & Buat Jadwal Berikutnya' : '✓ Tandai Selesai Saja';
+    }
+  }
+
+  function setSelesaiNextPreset(baseDate, years, months) {
+    const nextVal = addDateOffset(baseDate, years, months);
+    if ($('png-sel-next-date')) $('png-sel-next-date').value = nextVal;
+  }
+
+  async function submitSelesaikanPengingat(id) {
+    const repeat = !!($('png-sel-repeat') && $('png-sel-repeat').checked);
+    const nextDate = repeat && $('png-sel-next-date') ? $('png-sel-next-date').value.trim() : '';
+    const nextEst = repeat && $('png-sel-next-est') ? toNum($('png-sel-next-est').value) : 0;
+    if (repeat && !nextDate) {
+      toast('Pilih tanggal jadwal berikutnya atau matikan centang jadwalkan ulang.', 'warning');
+      return;
+    }
+    closeModal();
+    await Store.enqueueOrSend('pengingat.selesai', { ID: id, BerikutJatuhTempo: nextDate, EstimasiBaru: nextEst }, (snap) => {
       const j = (snap.jadwalPengingat || []).find(x => x.ID === id);
       if (j) {
         j.Status = 'Selesai';
-        if (nextDate.trim()) {
-          snap.jadwalPengingat.push(Object.assign({}, j, { ID: 'PNG-' + Date.now(), JatuhTempo: nextDate.trim(), Status: 'Aktif' }));
+        j.SelesaiPada = new Date().toISOString().slice(0, 19);
+        if (nextDate) {
+          snap.jadwalPengingat.push(Object.assign({}, j, {
+            ID: 'PNG-' + Date.now(),
+            JatuhTempo: nextDate,
+            TanggalPengingat: nextDate,
+            Estimasi: nextEst || toNum(j.Estimasi),
+            Status: 'Aktif',
+            SelesaiPada: ''
+          }));
         }
       }
     });
-    toast('Jadwal pengingat ditandai selesai!', 'success');
+    toast(nextDate ? ('Selesai! Pengingat berikutnya otomatis dibuat untuk ' + fmtDate(nextDate) + '.') : 'Jadwal pengingat ditandai selesai!', 'success');
     renderCurrentView();
   }
 
@@ -7611,7 +7706,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.1').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.2').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7884,7 +7979,7 @@
     openTerbitTagihanModal, submitTerbitTagihan, openBayarMultiTagihanModal, submitMultiTagihan,
     verifikasiGrupTagihan, batalTagihan, cetakKwitansiTagihan,
     selectKendaraan, openKendaraanModal, submitKendaraan, hapusKendaraan, openRiwayatServisPopup,
-    openServisModal, submitServis, hapusServis, openPengingatModal, submitPengingat, hapusPengingat, selesaikanPengingat,
+    openServisModal, submitServis, hapusServis, openPengingatModal, submitPengingat, hapusPengingat, selesaikanPengingat, toggleSelesaiRepeat, setSelesaiNextPreset, submitSelesaikanPengingat,
     shiftAbsenMonth, openKoreksiTanggalModal, simpanKoreksiTanggal, openAbsenMassalModal, submitAbsenMassal,
     catatAbsensi, openGajiModal, onGajiKaryawanChange, submitGaji, hapusGaji,
     voidTransaksi, onVoidAlasanChange, submitVoidTransaksi, prosesPersetujuan,
