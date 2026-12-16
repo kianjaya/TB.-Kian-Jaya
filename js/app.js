@@ -3142,9 +3142,10 @@
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${s.demo_configured !== '1' ? `<button type="button" class="btn btn-primary" onclick="App.kontrolDemo('setup')">🧪 Siapkan Database Demo</button>` : ''}
-              <button type="button" class="btn btn-primary" onclick="App.kontrolDemo('perpanjang')">⏱ Aktifkan / Perpanjang 1×24 Jam</button>
-              <button type="button" class="btn btn-danger" onclick="App.kontrolDemo('kunci')">🔒 Kunci Akses Demo</button>
+              <button type="button" class="btn btn-primary" onclick="App.kontrolDemo('perpanjang')">⏱ Perpanjang 1×24 Jam</button>
+              <button type="button" class="btn" onclick="App.kontrolDemo('reset_akun')">🔑 Reset Akun Demo</button>
               ${s.demo_configured === '1' ? `<button type="button" class="btn" onclick="App.kontrolDemo('reset_data')">♻ Reset Isi DB Demo</button>` : ''}
+              <button type="button" class="btn btn-danger" onclick="App.kontrolDemo('kunci')">🔒 Kunci Akses Demo</button>
               ${s.demo_spreadsheet_url ? `<a class="btn btn-success" href="${esc(s.demo_spreadsheet_url)}" target="_blank" rel="noopener">📊 Buka Spreadsheet Demo ↗</a>` : ''}
             </div>
           </div>
@@ -7219,6 +7220,47 @@
     }
   }
 
+  async function loginDemoCepat(tipe) {
+    const errBox = $('login-error');
+    const bAdm = $('btn-demo-admin');
+    const bUmu = $('btn-demo-umum');
+    if (errBox) errBox.hidden = true;
+    if (bAdm) bAdm.disabled = true;
+    if (bUmu) bUmu.disabled = true;
+    const activeBtn = tipe === 'admin' ? bAdm : bUmu;
+    const origTxt = activeBtn ? activeBtn.textContent : '';
+    if (activeBtn) activeBtn.textContent = 'Membuka Demo...';
+
+    try {
+      const res = await Store.callServer('auth.demoMasuk', { tipe: tipe === 'admin' ? 'admin' : 'umum' });
+      if (!res || !(res.ok || res.success)) {
+        if (errBox) {
+          errBox.textContent = (res && res.pesan) || 'Akses demo tidak tersedia saat ini.';
+          errBox.hidden = false;
+        }
+        return;
+      }
+      Store.setSession(res.data);
+      await Store.refreshBootstrap(false);
+      $('login-root').hidden = true;
+      $('app-root').hidden = false;
+      $('login-pin').value = '';
+      UI.navHistory = ['beranda'];
+      seedRootBackGuard('beranda');
+      navigateTo('beranda', { _fromBack: true });
+      toast(res.pesan || 'Masuk ke Mode Demo!', 'success');
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = 'Gagal masuk akses demo: ' + (err.message || err);
+        errBox.hidden = false;
+      }
+    } finally {
+      if (bAdm) { bAdm.disabled = false; bAdm.textContent = '🧪 Admin Demo'; }
+      if (bUmu) { bUmu.disabled = false; bUmu.textContent = '🛒 Demo Umum'; }
+      if (activeBtn && origTxt) activeBtn.textContent = origTxt;
+    }
+  }
+
   async function kontrolDemo(mode, target) {
     const run = async () => {
       toast('Memproses kontrol Database Demo...', 'info');
@@ -7241,6 +7283,16 @@
       }
     };
 
+    if (mode === 'reset_akun') {
+      openSubPromptModal({
+        mode: 'confirm',
+        title: 'Reset Akun Demo (Admin Demo & Demo Umum)',
+        message: 'Kembalikan daftar karyawan Demo ke 2 akun bawaan (Admin Demo & Demo Umum, PIN 123456), cabut sesi lama, dan aktifkan ulang masa akses 1×24 jam?',
+        confirmText: '🔑 Ya, Reset Akun Demo',
+        onConfirm: run
+      });
+      return;
+    }
     if (mode === 'reset_data') {
       openSubPromptModal({
         mode: 'confirm',
@@ -7559,7 +7611,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.0').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.1').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7842,7 +7894,7 @@
     saveSettingsForm, savePengingatForm, togglePengingatChannel, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
     simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte, simpanGoogleClientId, hapusGoogleClientId,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,
-    ubahModeBackup, cadangkanSekarang, kontrolDemo, openGantiPinModal, submitGantiPin,
+    ubahModeBackup, cadangkanSekarang, kontrolDemo, loginDemoCepat, openGantiPinModal, submitGantiPin,
     syncCrm, toggleCrmOptOut, openBlastWaModal, submitBlastWa,
     forceSync, loadAllHistory, logout
   };

@@ -627,6 +627,21 @@
         return { ok: true, success: true, data: { googleClientId: '', googleEnabled: false } };
       }
 
+      if (aksi === 'auth.demoMasuk') {
+        const isAdm = String(p.tipe || 'umum').toLowerCase() === 'admin';
+        const expAt = Date.now() + 24 * 3600000;
+        const u = {
+          ID: isAdm ? 'DM-KRY-001' : 'DM-KRY-002',
+          Nama: isAdm ? 'Admin Demo' : 'Demo Umum (Kasir)',
+          Email: isAdm ? 'admindemo@kianjaya.co.id' : 'demoumum@kianjaya.co.id',
+          Role: isAdm ? 'Admin' : 'Kasir',
+          isAdmin: isAdm,
+          demo: true,
+          demoExp: expAt
+        };
+        return { ok: true, success: true, data: { token: 'DEMO-TOKEN-' + u.ID, user: u }, pesan: 'Selamat datang di Mode Demo, ' + u.Nama + '!' };
+      }
+
       if (aksi === 'auth.login' || aksi === 'auth.darurat') {
         const em = String(p.email || p.username || '').toLowerCase().trim();
         const pin = String(p.pin || p.password || '').trim();
