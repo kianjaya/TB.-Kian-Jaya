@@ -1136,8 +1136,9 @@
           <h1>Katalog &amp; Stok Barang</h1>
           <p>Kelola material bangunan, multi-satuan, harga modal &amp; jual, serta foto produk.</p>
         </div>
-        <div class="header-actions">
-          ${isAdmin() ? `<button type="button" class="btn" onclick="App.openBulkBarangModal()">✎ Ubah Massal ${selectedCount ? '(' + selectedCount + ')' : ''}</button>` : ''}
+        <div class="header-actions barang-header-actions">
+          ${isAdmin() ? `<button type="button" class="btn" onclick="App.openBulkBarangModal()">✎ Ubah Massal${selectedCount ? ' (' + selectedCount + ')' : ''}</button>` : ''}
+          <span class="barang-total-pill tnum" title="Total barang tersimpan di database">${num(allBrg.length)} Brg</span>
           <button type="button" class="btn" onclick="App.exportBarangCsv()">⬇ CSV</button>
           ${isAdmin() ? `<button type="button" class="btn btn-primary" onclick="App.openBarangModal()">+ Tambah Barang</button>` : ''}
         </div>
@@ -4040,10 +4041,10 @@
     const beli = src ? toNum(src.HargaBeli) : 0;
     const jual = src ? toNum(src.HargaJual) : 0;
     const pct = beli > 0 ? (((jual - beli) / beli) * 100).toFixed(1) : '15';
-    const initNama = src ? capitalizeWords(isCopy ? src.Nama + ' Varian' : src.Nama) : '';
+    const initNama = src ? capitalizeWords(src.Nama) : '';
     const initKode = (src && !isCopy) ? src.Kode : (initNama ? generateSkuFromName(initNama, '') : '');
 
-    openModal(isCopy ? 'Salin Barang (Varian Baru)' : (src ? 'Ubah Data Barang' : 'Tambah Barang Baru'), `
+    openModal(isCopy ? 'Salin Barang (Buat Baru)' : (src ? 'Ubah Data Barang' : 'Tambah Barang Baru'), `
       <form id="form-barang" onsubmit="App.submitBarangForm(event, '${esc(_editingBarangId)}')">
         <div class="form-row">
           <div class="form-group">
@@ -4160,6 +4161,7 @@
       </form>
     `, `
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
+      ${src && !isCopy ? `<button type="button" class="btn" onclick="App.openBarangModal('${esc(src.ID)}', true)">⧉ Salin Barang</button>` : ''}
       <button type="submit" form="form-barang" class="btn btn-primary">💾 Simpan Barang</button>
     `, true);
 
@@ -7706,7 +7708,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.2').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.3').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
