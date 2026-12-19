@@ -2455,14 +2455,20 @@
                 </button>
 
                 ${firstJadwal ? `
-                  <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg-elevated);display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                    <div>
-                      <div class="fw-600" style="font-size:13.5px;">${esc(firstJadwal.Judul)}</div>
-                      <div class="text-muted" style="font-size:12px;">${fmtDate(firstJadwal.JatuhTempo)}</div>
+                  <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg-elevated);display:flex;justify-content:space-between;align-items:center;gap:8px;${isAdmin() ? 'cursor:pointer;' : ''}" ${isAdmin() ? `title="Klik untuk ubah jadwal servis/pajak" onclick="event.stopPropagation();App.openPengingatModal('${esc(k.ID)}', '${esc(firstJadwal.ID)}')"` : ''}>
+                    <div style="min-width:0;flex:1;">
+                      <div class="fw-600" style="font-size:13.5px;line-height:1.3;">${esc(firstJadwal.Judul)}</div>
+                      <div class="text-muted tnum" style="font-size:12px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin-top:2px;">
+                        <span>${fmtDate(firstJadwal.JatuhTempo)}</span>
+                        ${toNum(firstJadwal.Estimasi) > 0 ? `<span style="opacity:.5;">•</span><span class="fw-600" style="color:var(--text-secondary);">Est. ${rp(firstJadwal.Estimasi)}</span>` : ''}
+                      </div>
                     </div>
-                    <span class="badge ${days !== null && days <= 14 ? 'badge-danger' : (days !== null && days <= 35 ? 'badge-warning' : 'badge-info')}">
-                      ${days === null || isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}
-                    </span>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                      <span class="badge ${days !== null && days <= 14 ? 'badge-danger' : (days !== null && days <= 35 ? 'badge-warning' : 'badge-info')}">
+                        ${days === null || isNaN(days) ? '-' : (days < 0 ? 'Lewat ' + Math.abs(days) + ' hr' : days + ' Hari Lagi')}
+                      </span>
+                      ${isAdmin() ? `<button type="button" class="act-icon-btn" style="width:28px;height:28px;" title="Ubah Jadwal Servis / Pajak" onclick="event.stopPropagation();App.openPengingatModal('${esc(k.ID)}', '${esc(firstJadwal.ID)}')">${ICONS.edit}</button>` : ''}
+                    </div>
                   </div>
                 ` : ''}
 
@@ -6205,8 +6211,11 @@
     const existing = pengingatId ? (Store.data.jadwalPengingat || []).find(j => j.ID === pengingatId) : null;
     const resolved = existing ? resolveKendaraanForJadwal(existing) : null;
     const selectedKndId = (existing && resolved && resolved.matched ? resolved.id : '') || kndId || (list[0] && list[0].ID) || '';
+    const existingJenis = existing ? (existing.Jenis === 'Servis' ? 'Servis & Oli' : existing.Jenis) : 'Pajak STNK';
+    const jenisOpts = ['Pajak STNK', 'Uji KIR', 'Servis & Oli'];
+    if (existingJenis && jenisOpts.indexOf(existingJenis) === -1) jenisOpts.push(existingJenis);
 
-    openModal(existing ? 'Ubah / Hubungkan Jadwal Pengingat' : 'Buat Pengingat Pajak STNK / KIR / Servis', `
+    openModal(existing ? 'Ubah Jadwal Servis / Pajak' : 'Buat Pengingat Pajak STNK / KIR / Servis', `
       <div class="form-group">
         <label>Armada Kendaraan *</label>
         <select id="png-knd" class="input">
@@ -6217,19 +6226,20 @@
         <div class="form-group">
           <label>Jenis</label>
           <select id="png-jenis" class="input">
-            ${['Pajak STNK', 'Uji KIR', 'Servis & Oli'].map(jn => `<option value="${esc(jn)}" ${existing && existing.Jenis === jn ? 'selected' : ''}>${esc(jn)}</option>`).join('')}
+            ${jenisOpts.map(jn => `<option value="${esc(jn)}" ${existingJenis === jn ? 'selected' : ''}>${esc(jn)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group"><label>Tanggal Jatuh Tempo *</label><input id="png-tempo" type="date" class="input" value="${esc(existing ? String(existing.JatuhTempo || '').slice(0, 10) : todayStr())}"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label>Judul Pengingat *</label><input id="png-judul" class="input" value="${esc(existing ? existing.Judul : 'Pajak Tahunan STNK')}"></div>
-        <div class="form-group"><label>Estimasi Biaya (Rp)</label><input id="png-est" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${existing ? (toNum(existing.Estimasi) ? fmtRibuan(existing.Estimasi) : '0') : '1.500.000'}"></div>
+        <div class="form-group"><label>Estimasi Biaya (Rp)</label><input id="png-est" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${existing ? (toNum(existing.Estimasi) ? fmtRibuan(existing.Estimasi) : '') : '1.500.000'}" placeholder="0"></div>
       </div>
+      <div class="form-group"><label>Catatan (Opsional)</label><input id="png-catatan" class="input" value="${esc(existing ? (existing.Catatan || '') : '')}" placeholder="Misal: Samsat cabang / bengkel langganan..."></div>
     `, `
       ${existing ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusPengingat('${esc(existing.ID)}')">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitPengingat('${existing ? esc(existing.ID) : ''}')">Simpan Jadwal</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitPengingat('${existing ? esc(existing.ID) : ''}')">${existing ? 'Simpan Perubahan' : 'Simpan Jadwal'}</button>
     `);
   }
 
@@ -6247,6 +6257,7 @@
       JatuhTempo: $('png-tempo').value,
       TanggalPengingat: $('png-tempo').value,
       Estimasi: toNum($('png-est').value),
+      Catatan: ($('png-catatan') && $('png-catatan').value.trim()) || '',
       Status: 'Aktif'
     };
     closeModal();
@@ -7878,7 +7889,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.8').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.9').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
