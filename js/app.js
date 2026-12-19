@@ -2401,7 +2401,7 @@
         </div>
         ${isAdmin() ? `
           <div class="header-actions">
-            <button type="button" class="btn" onclick="App.openServisModal()">🔧 Catat Servis</button>
+            <button type="button" class="btn" onclick="App.openServisModal()">🔧 Catat Servis / Pajak</button>
             <button type="button" class="btn" onclick="App.openPengingatModal()">🔔 + Pengingat</button>
             <button type="button" class="btn btn-primary" onclick="App.openKendaraanModal()">+ Tambah Kendaraan</button>
           </div>
@@ -2451,7 +2451,7 @@
                 </div>
 
                 <button type="button" class="btn btn-block btn-sm" style="margin-top:10px;background:var(--primary-soft);color:var(--primary);border-color:var(--primary-border);" onclick="event.stopPropagation();App.openRiwayatServisPopup('${esc(k.ID)}')">
-                  🕒 Riwayat Servis &amp; Oli (${(d.catatanServis || []).filter(s => s.KendaraanID === k.ID).length})
+                  🕒 Riwayat Servis &amp; Pajak (${(d.catatanServis || []).filter(s => s.KendaraanID === k.ID).length})
                 </button>
 
                 ${firstJadwal ? `
@@ -2505,16 +2505,16 @@
             </div>
 
             <div class="armada-servis-list">
-              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;">Riwayat Servis &amp; Oli (${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).length})</div>
-              ${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).slice().reverse().map(sv => `
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;">Riwayat Servis &amp; Pajak (${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).length})</div>
+              ${(d.catatanServis || []).filter(s => s.KendaraanID === selected.ID).slice().sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || ''))).map(sv => `
                 <div class="armada-servis-row">
                   <div style="min-width:0;flex:1;">
                     <div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px;"><b>${esc(sv.Jenis)}</b><b class="tnum">${rp(sv.Biaya)}</b></div>
-                    <div class="text-muted" style="font-size:11.5px;">${fmtDate(sv.Tanggal)} • ${num(sv.Odometer)} km${sv.Bengkel ? ' • ' + esc(sv.Bengkel) : ''}</div>
+                    <div class="text-muted" style="font-size:11.5px;">${fmtDate(sv.Tanggal)}${toNum(sv.Odometer) > 0 ? ' • ' + num(sv.Odometer) + ' km' : ''}${sv.Bengkel && sv.Bengkel !== '-' ? ' • ' + esc(sv.Bengkel) : ''}${sv.Catatan ? ' • ' + esc(sv.Catatan) : ''}</div>
                   </div>
-                  ${isAdmin() ? `<button type="button" class="mini-tool-btn danger" title="Hapus Riwayat Servis" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>` : ''}
+                  ${isAdmin() ? `<button type="button" class="mini-tool-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>` : ''}
                 </div>
-              `).join('') || '<div class="text-muted" style="font-size:12.5px;padding:6px 0;">Belum ada catatan servis.</div>'}
+              `).join('') || '<div class="text-muted" style="font-size:12.5px;padding:6px 0;">Belum ada riwayat servis / pajak.</div>'}
             </div>
           </div>
         ` : ''}
@@ -6057,23 +6057,27 @@
   function openRiwayatServisPopup(kndId) {
     const k = (Store.data.kendaraan || []).find(x => x.ID === kndId);
     if (!k) return;
-    const list = (Store.data.catatanServis || []).filter(s => s.KendaraanID === kndId).slice().reverse();
-    openModal('Riwayat Servis & Oli — ' + k.Nama, `
+    const list = (Store.data.catatanServis || [])
+      .filter(s => s.KendaraanID === kndId)
+      .slice()
+      .sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || '')));
+    openModal('Riwayat Servis & Pajak — ' + k.Nama, `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <span class="text-muted">Odometer: <b>${num(k.Odometer)} km</b></span>
-        ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" onclick="App.openServisModal('${esc(k.ID)}')">+ Catat Servis Baru</button>` : ''}
+        ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" onclick="App.openServisModal('${esc(k.ID)}')">+ Tambah Riwayat</button>` : ''}
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;">
         ${list.map(sv => `
           <div style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
             <div style="min-width:0;flex:1;">
               <div style="display:flex;justify-content:space-between;gap:8px;"><b>${esc(sv.Jenis)}</b><b class="tnum">${rp(sv.Biaya)}</b></div>
-              <div class="text-muted">${fmtDate(sv.Tanggal)} • KM ${num(sv.Odometer)} • ${esc(sv.Bengkel || '-')}</div>
+              <div class="text-muted">${fmtDate(sv.Tanggal)}${toNum(sv.Odometer) > 0 ? ' • KM ' + num(sv.Odometer) : ''}${sv.Bengkel && sv.Bengkel !== '-' ? ' • ' + esc(sv.Bengkel) : ''}</div>
+              ${sv.Catatan ? `<div class="text-muted" style="font-size:12px;margin-top:2px;">${esc(sv.Catatan)}</div>` : ''}
               ${sv.BerikutTanggal || sv.BerikutKm ? `<div class="text-primary-blue" style="font-size:12px;margin-top:2px;">Berikutnya: ${sv.BerikutTanggal ? fmtDate(sv.BerikutTanggal) : ''} ${sv.BerikutKm ? ' / ' + num(sv.BerikutKm) + ' km' : ''}</div>` : ''}
             </div>
-            ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Riwayat Servis" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(k.ID)}', true)">${ICONS.trash}</button>` : ''}
+            ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(k.ID)}', true)">${ICONS.trash}</button>` : ''}
           </div>
-        `).join('') || '<p class="text-center text-muted">Belum ada catatan servis untuk kendaraan ini.</p>'}
+        `).join('') || '<p class="text-center text-muted">Belum ada catatan servis atau pajak untuk kendaraan ini.</p>'}
       </div>
     `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`);
   }
@@ -6091,41 +6095,74 @@
 
   function openServisModal(kndId) {
     const list = Store.data.kendaraan || [];
-    openModal('Catat Riwayat Servis & Ganti Oli', `
-      <div class="form-group"><label>Pilih Armada</label><select id="srv-knd" class="input">${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === kndId ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}</select></div>
+    const curKnd = list.find(k => k.ID === kndId) || list[0] || null;
+    openModal('Catat Riwayat Servis / Pajak', `
       <div class="form-row">
-        <div class="form-group"><label>Jenis Servis</label><input id="srv-jenis" class="input" value="Servis Rutin & Ganti Oli"></div>
-        <div class="form-group"><label>Odometer Saat Servis (KM)</label><input id="srv-odo" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="143.000"></div>
+        <div class="form-group">
+          <label>Pilih Armada *</label>
+          <select id="srv-knd" class="input">${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === (curKnd && curKnd.ID) ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}</select>
+        </div>
+        <div class="form-group">
+          <label>Tanggal Servis / Pajak * <small class="text-muted">(Bisa tanggal sebelumnya)</small></label>
+          <input id="srv-tgl" type="date" class="input" value="${todayStr()}">
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        ${['Ganti Oli Mesin', 'Servis Rutin', 'Pajak Tahunan STNK', 'Pajak 5 Tahunan / Ganti Plat', 'Uji KIR'].map(pr => `
+          <button type="button" class="btn btn-sm" style="min-height:28px;font-size:11.5px;padding:0 9px;" onclick="document.getElementById('srv-jenis').value='${esc(pr)}'">${esc(pr)}</button>
+        `).join('')}
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Biaya Servis (Rp)</label><input id="srv-biaya" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="650.000"></div>
-        <div class="form-group"><label>Nama Bengkel</label><input id="srv-bengkel" class="input" placeholder="Bengkel Resmi"></div>
+        <div class="form-group"><label>Jenis Servis / Pajak *</label><input id="srv-jenis" class="input" value="Servis Rutin & Ganti Oli"></div>
+        <div class="form-group"><label>Odometer (KM, Opsional)</label><input id="srv-odo" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${curKnd && toNum(curKnd.Odometer) ? fmtRibuan(curKnd.Odometer) : ''}" placeholder="0"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Jadwal Servis Berikutnya</label><input id="srv-next-tgl" type="date" class="input"></div>
-        <div class="form-group"><label>Target Odometer Berikutnya (KM)</label><input id="srv-next-km" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="148.000"></div>
+        <div class="form-group"><label>Biaya (Rp)</label><input id="srv-biaya" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="" placeholder="0"></div>
+        <div class="form-group"><label>Bengkel / Samsat (Opsional)</label><input id="srv-bengkel" class="input" placeholder="Bengkel Resmi / Samsat"></div>
+      </div>
+      <div class="form-group"><label>Catatan (Opsional)</label><input id="srv-catatan" class="input" placeholder="Misal: Riwayat pajak tahun lalu, ganti kampas rem..."></div>
+      <div class="form-row">
+        <div class="form-group"><label>Jadwal Berikutnya (Opsional)</label><input id="srv-next-tgl" type="date" class="input"></div>
+        <div class="form-group"><label>Target Odometer Berikutnya (KM)</label><input id="srv-next-km" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="Opsional"></div>
       </div>
     `, `
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitServis()">Simpan Servis</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitServis()">Simpan Riwayat</button>
     `);
   }
 
   async function submitServis() {
     const KendaraanID = $('srv-knd').value;
-    if (!KendaraanID) return;
+    const Jenis = $('srv-jenis').value.trim();
+    if (!KendaraanID || !Jenis) { toast('Pilih armada dan isi jenis servis/pajak.', 'warning'); return; }
+    const Tanggal = ($('srv-tgl') && $('srv-tgl').value) || todayStr();
     const row = {
-      ID: 'SRV-' + Date.now(), KendaraanID, Tanggal: todayStr(), Jenis: $('srv-jenis').value.trim(),
-      Odometer: toNum($('srv-odo').value), Biaya: toNum($('srv-biaya').value), Bengkel: $('srv-bengkel').value.trim(),
-      BerikutTanggal: $('srv-next-tgl').value, BerikutKm: toNum($('srv-next-km').value), Pencatat: Store.session.user.Nama
+      ID: 'SRV-' + Date.now(), KendaraanID, Tanggal, Jenis,
+      Odometer: toNum($('srv-odo').value), Biaya: toNum($('srv-biaya').value),
+      Bengkel: $('srv-bengkel').value.trim(),
+      Catatan: ($('srv-catatan') && $('srv-catatan').value.trim()) || '',
+      BerikutTanggal: $('srv-next-tgl').value, BerikutKm: toNum($('srv-next-km').value),
+      Pencatat: Store.session.user.Nama
     };
     closeModal();
     await Store.enqueueOrSend('servis.simpan', row, (snap) => {
       snap.catatanServis.push(row);
       const k = (snap.kendaraan || []).find(x => x.ID === KendaraanID);
       if (k && row.Odometer > toNum(k.Odometer)) k.Odometer = row.Odometer;
+      if (row.BerikutTanggal) {
+        const jLow = Jenis.toLowerCase();
+        const jenisPng = (jLow.indexOf('pajak') > -1 || jLow.indexOf('stnk') > -1) ? 'Pajak STNK' : (jLow.indexOf('kir') > -1 ? 'Uji KIR' : 'Servis');
+        snap.jadwalPengingat = snap.jadwalPengingat || [];
+        snap.jadwalPengingat.push({
+          ID: 'PNG-' + Date.now(), KendaraanID, NamaKendaraan: k ? k.Nama : '',
+          Jenis: jenisPng, Judul: Jenis + ' Berikutnya',
+          JatuhTempo: row.BerikutTanggal, TanggalPengingat: row.BerikutTanggal,
+          Estimasi: row.Biaya, Status: 'Aktif',
+          Catatan: row.BerikutKm ? ('Target KM: ' + row.BerikutKm) : row.Catatan, SelesaiPada: ''
+        });
+      }
     });
-    toast('Riwayat servis berhasil dicatat!', 'success');
+    toast('Riwayat servis / pajak berhasil dicatat!', 'success');
     renderCurrentView();
   }
 
@@ -7807,7 +7844,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.5').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.6').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
