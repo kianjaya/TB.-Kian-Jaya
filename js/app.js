@@ -7878,7 +7878,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.7').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.8').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7968,29 +7968,52 @@
     initGoogleSignIn();
   }
 
+  function shouldAutoCapitalize(t) {
+    if (!t || t.readOnly || t.disabled) return false;
+    const tag = t.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
+    if (t.getAttribute('data-rupiah') === '1' || t.getAttribute('data-no-cap') === '1') return false;
+    if (t.closest && t.closest('#login-root')) return false;
+    if (tag === 'INPUT') {
+      const type = String(t.type || 'text').toLowerCase();
+      if (type !== 'text' && type !== 'search') return false;
+    }
+    const idName = (String(t.id || '') + ' ' + String(t.name || '')).toLowerCase();
+    if (/(email|url|link|token|secret|apikey|api_key|client_id|clientid|pin|pass|sandi|sku|kode|barcode|plat|hp|telp|wa_|_wa\b|fonnte|migrasi|tpl-)/.test(idName)) {
+      return false;
+    }
+    return true;
+  }
+
+  function applyAutoCapitalize(t) {
+    if (!shouldAutoCapitalize(t)) return;
+    const cap = capitalizeWords(t.value);
+    if (t.value !== cap) {
+      const s = t.selectionStart, en = t.selectionEnd;
+      t.value = cap;
+      try { if (s !== null && en !== null) t.setSelectionRange(s, en); } catch (err) {}
+    }
+  }
+
   function wireGlobalListeners() {
-    // Delegasi Global: Otomatis format titik ribuan [data-rupiah="1"] & Kapital Awal Kata pada semua input Nama!
-    const AUTO_CAP_IDS = {
-      'brg-nama': 1, 'plg-nama': 1, 'sup-nama': 1, 'kar-nama': 1, 'knd-nama': 1, 'knd-supir': 1,
-      'ptg-plg': 1, 'ttp-plg': 1, 'ttp-brg': 1, 'tg-plg': 1, 'ts-sup': 1, 'ts-brg': 1,
-      'opsi-new-input': 1, 'submodal-input': 1, 'blk-cari-nama': 1, 'blk-ganti-nama': 1,
-      'sm-sup': 1, 'srv-bengkel': 1
-    };
+    // Delegasi Global: Otomatis format titik ribuan [data-rupiah="1"] & Kapital Awal Kata di seluruh input teks/textarea
     document.addEventListener('input', (e) => {
       const t = e.target;
-      if (!t || t.tagName !== 'INPUT') return;
-      if (t.getAttribute('data-rupiah') === '1') {
+      if (!t) return;
+      if (t.tagName === 'INPUT' && t.getAttribute('data-rupiah') === '1') {
         formatRupiahInputLive(t);
         return;
       }
-      if (t.getAttribute('data-cap') === '1' || AUTO_CAP_IDS[t.id] || t.name === 'toko_nama') {
-        const s = t.selectionStart, en = t.selectionEnd;
-        const cap = capitalizeWords(t.value);
-        if (t.value !== cap) {
-          t.value = cap;
-          try { t.setSelectionRange(s, en); } catch (err) {}
-        }
-      }
+      if (e.isComposing) return;
+      applyAutoCapitalize(t);
+    }, true);
+
+    document.addEventListener('compositionend', (e) => {
+      applyAutoCapitalize(e.target);
+    }, true);
+
+    document.addEventListener('change', (e) => {
+      applyAutoCapitalize(e.target);
     }, true);
 
     $('btn-brand-collapse').addEventListener('click', () => {
