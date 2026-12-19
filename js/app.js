@@ -2358,17 +2358,40 @@
   function viewKendaraan() {
     const d = Store.data;
     const list = d.kendaraan || [];
-    if (!UI.selectedKendaraanId && list.length) UI.selectedKendaraanId = list[0].ID;
-    const selected = list.find(k => k.ID === UI.selectedKendaraanId) || list[0] || null;
+    const parseDueMs = (j) => {
+      const t = Date.parse(String((j && j.JatuhTempo) || '').slice(0, 10));
+      return isNaN(t) ? Infinity : t;
+    };
+    const activeJadwalSorted = (d.jadwalPengingat || [])
+      .filter(j => j.Status === 'Aktif')
+      .slice()
+      .sort((a, b) => parseDueMs(a) - parseDueMs(b));
+
+    const nextDueByKnd = {};
+    activeJadwalSorted.forEach(j => {
+      const kId = String(j.KendaraanID || '');
+      if (kId && nextDueByKnd[kId] === undefined) {
+        nextDueByKnd[kId] = parseDueMs(j);
+      }
+    });
+
     const due = getDueReminders();
-    const estimasiBulan = (d.jadwalPengingat || []).filter(j => j.Status === 'Aktif').reduce((a, j) => a + toNum(j.Estimasi), 0);
+    const estimasiBulan = activeJadwalSorted.reduce((a, j) => a + toNum(j.Estimasi), 0);
 
     const q = UI.kendaraanQ.toLowerCase().trim();
     const filteredKnd = list.filter(k => {
       if (UI.kendaraanFilter !== 'SEMUA' && k.Jenis !== UI.kendaraanFilter) return false;
       if (q && !(String(k.Nama || '').toLowerCase().includes(q) || String(k.NoPolisi || '').toLowerCase().includes(q) || String(k.Pengemudi || '').toLowerCase().includes(q))) return false;
       return true;
+    }).sort((a, b) => {
+      const da = nextDueByKnd[String(a.ID)] !== undefined ? nextDueByKnd[String(a.ID)] : Infinity;
+      const db = nextDueByKnd[String(b.ID)] !== undefined ? nextDueByKnd[String(b.ID)] : Infinity;
+      if (da !== db) return da - db;
+      return String(a.Nama || '').localeCompare(String(b.Nama || ''), 'id', { numeric: true, sensitivity: 'base' });
     });
+
+    if (!UI.selectedKendaraanId && filteredKnd.length) UI.selectedKendaraanId = filteredKnd[0].ID;
+    const selected = list.find(k => k.ID === UI.selectedKendaraanId) || filteredKnd[0] || list[0] || null;
 
     return `
       <div class="page-header">
@@ -2409,7 +2432,7 @@
       <div class="armada-grid">
         <div style="display:grid;gap:12px;align-content:start;">
           ${filteredKnd.map(k => {
-            const jadwalKnd = (d.jadwalPengingat || []).filter(j => j.KendaraanID === k.ID && j.Status === 'Aktif');
+            const jadwalKnd = activeJadwalSorted.filter(j => j.KendaraanID === k.ID);
             const firstJadwal = jadwalKnd[0] || null;
             const days = firstJadwal ? Math.ceil((Date.parse(String(firstJadwal.JatuhTempo || '')) - Date.now()) / 86400000) : null;
             const isSel = selected && selected.ID === k.ID;
@@ -2506,7 +2529,7 @@
           ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" onclick="App.openPengingatModal()">+ Jadwal Baru</button>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;">
-          ${(d.jadwalPengingat || []).filter(j => j.Status === 'Aktif').map(j => {
+          ${activeJadwalSorted.map(j => {
             const k = resolveKendaraanForJadwal(j);
             const days = Math.ceil((Date.parse(String(j.JatuhTempo || '')) - Date.now()) / 86400000);
             const cls = days <= 7 ? 'badge-danger' : (days <= 30 ? 'badge-warning' : 'badge-info');
@@ -7784,7 +7807,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.4').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.5').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
