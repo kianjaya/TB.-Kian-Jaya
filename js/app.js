@@ -2512,7 +2512,12 @@
                     <div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px;"><b>${esc(sv.Jenis)}</b><b class="tnum">${rp(sv.Biaya)}</b></div>
                     <div class="text-muted" style="font-size:11.5px;">${fmtDate(sv.Tanggal)}${toNum(sv.Odometer) > 0 ? ' • ' + num(sv.Odometer) + ' km' : ''}${sv.Bengkel && sv.Bengkel !== '-' ? ' • ' + esc(sv.Bengkel) : ''}${sv.Catatan ? ' • ' + esc(sv.Catatan) : ''}</div>
                   </div>
-                  ${isAdmin() ? `<button type="button" class="mini-tool-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>` : ''}
+                  ${isAdmin() ? `
+                    <div class="action-row-inline">
+                      <button type="button" class="act-icon-btn" title="Ubah Riwayat" onclick="App.openServisModal('${esc(selected.ID)}', '${esc(sv.ID)}', false)">${ICONS.edit}</button>
+                      <button type="button" class="act-icon-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(selected.ID)}', false)">${ICONS.trash}</button>
+                    </div>
+                  ` : ''}
                 </div>
               `).join('') || '<div class="text-muted" style="font-size:12.5px;padding:6px 0;">Belum ada riwayat servis / pajak.</div>'}
             </div>
@@ -6075,36 +6080,58 @@
               ${sv.Catatan ? `<div class="text-muted" style="font-size:12px;margin-top:2px;">${esc(sv.Catatan)}</div>` : ''}
               ${sv.BerikutTanggal || sv.BerikutKm ? `<div class="text-primary-blue" style="font-size:12px;margin-top:2px;">Berikutnya: ${sv.BerikutTanggal ? fmtDate(sv.BerikutTanggal) : ''} ${sv.BerikutKm ? ' / ' + num(sv.BerikutKm) + ' km' : ''}</div>` : ''}
             </div>
-            ${isAdmin() ? `<button type="button" class="act-icon-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(k.ID)}', true)">${ICONS.trash}</button>` : ''}
+            ${isAdmin() ? `
+              <div class="action-row-inline">
+                <button type="button" class="act-icon-btn" title="Ubah Riwayat" onclick="App.openServisModal('${esc(k.ID)}', '${esc(sv.ID)}', true)">${ICONS.edit}</button>
+                <button type="button" class="act-icon-btn danger" title="Hapus Riwayat" onclick="App.hapusServis('${esc(sv.ID)}', '${esc(k.ID)}', true)">${ICONS.trash}</button>
+              </div>
+            ` : ''}
           </div>
         `).join('') || '<p class="text-center text-muted">Belum ada catatan servis atau pajak untuk kendaraan ini.</p>'}
       </div>
     `, `<button type="button" class="btn" onclick="App.closeModal()">Tutup</button>`);
   }
 
-  async function hapusServis(id, kndId, reopenPopup) {
+  function hapusServis(id, kndId, reopenPopup) {
     const sv = (Store.data.catatanServis || []).find(x => x.ID === id);
-    if (!sv || !confirm(`Hapus catatan servis "${sv.Jenis}" (${fmtDate(sv.Tanggal)})?`)) return;
-    await Store.enqueueOrSend('servis.hapus', { ID: id }, (snap) => {
-      snap.catatanServis = (snap.catatanServis || []).filter(x => x.ID !== id);
+    if (!sv) return;
+    openSubPromptModal({
+      mode: 'confirm',
+      danger: true,
+      title: 'Hapus Riwayat Servis / Pajak',
+      message: `Hapus riwayat "${sv.Jenis}" (${fmtDate(sv.Tanggal)}) secara permanen?`,
+      confirmText: '🗑 Ya, Hapus',
+      onConfirm: async () => {
+        await Store.enqueueOrSend('servis.hapus', { ID: id }, (snap) => {
+          snap.catatanServis = (snap.catatanServis || []).filter(x => x.ID !== id);
+        });
+        toast('Riwayat servis / pajak dihapus.', 'info');
+        renderCurrentView();
+        if (reopenPopup && kndId) openRiwayatServisPopup(kndId);
+      }
     });
-    toast('Riwayat servis & oli dihapus.', 'info');
-    renderCurrentView();
-    if (reopenPopup && kndId) openRiwayatServisPopup(kndId);
   }
 
-  function openServisModal(kndId) {
+  function openServisModal(kndId, servisId, reopenPopup) {
     const list = Store.data.kendaraan || [];
-    const curKnd = list.find(k => k.ID === kndId) || list[0] || null;
-    openModal('Catat Riwayat Servis / Pajak', `
+    const existing = servisId ? (Store.data.catatanServis || []).find(s => s.ID === servisId) : null;
+    const targetKndId = (existing && existing.KendaraanID) || kndId || (list[0] && list[0].ID) || '';
+    const curKnd = list.find(k => k.ID === targetKndId) || list[0] || null;
+    const initTgl = existing && existing.Tanggal ? String(existing.Tanggal).slice(0, 10) : todayStr();
+    const initOdo = existing ? toNum(existing.Odometer) : (curKnd ? toNum(curKnd.Odometer) : 0);
+    const initBiaya = existing ? toNum(existing.Biaya) : 0;
+    const initNextTgl = existing && existing.BerikutTanggal ? String(existing.BerikutTanggal).slice(0, 10) : '';
+    const initNextKm = existing ? toNum(existing.BerikutKm) : 0;
+
+    openModal(existing ? 'Ubah Riwayat Servis / Pajak' : 'Catat Riwayat Servis / Pajak', `
       <div class="form-row">
         <div class="form-group">
           <label>Pilih Armada *</label>
-          <select id="srv-knd" class="input">${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === (curKnd && curKnd.ID) ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}</select>
+          <select id="srv-knd" class="input">${list.map(k => `<option value="${esc(k.ID)}" ${k.ID === targetKndId ? 'selected' : ''}>${esc(k.Nama)} (${esc(k.NoPolisi)})</option>`).join('')}</select>
         </div>
         <div class="form-group">
           <label>Tanggal Servis / Pajak * <small class="text-muted">(Bisa tanggal sebelumnya)</small></label>
-          <input id="srv-tgl" type="date" class="input" value="${todayStr()}">
+          <input id="srv-tgl" type="date" class="input" value="${esc(initTgl)}">
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
@@ -6113,43 +6140,49 @@
         `).join('')}
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Jenis Servis / Pajak *</label><input id="srv-jenis" class="input" value="Servis Rutin & Ganti Oli"></div>
-        <div class="form-group"><label>Odometer (KM, Opsional)</label><input id="srv-odo" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${curKnd && toNum(curKnd.Odometer) ? fmtRibuan(curKnd.Odometer) : ''}" placeholder="0"></div>
+        <div class="form-group"><label>Jenis Servis / Pajak *</label><input id="srv-jenis" class="input" value="${esc(existing ? existing.Jenis : 'Servis Rutin & Ganti Oli')}"></div>
+        <div class="form-group"><label>Odometer (KM, Opsional)</label><input id="srv-odo" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${initOdo ? fmtRibuan(initOdo) : ''}" placeholder="0"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Biaya (Rp)</label><input id="srv-biaya" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="" placeholder="0"></div>
-        <div class="form-group"><label>Bengkel / Samsat (Opsional)</label><input id="srv-bengkel" class="input" placeholder="Bengkel Resmi / Samsat"></div>
+        <div class="form-group"><label>Biaya (Rp)</label><input id="srv-biaya" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" value="${initBiaya ? fmtRibuan(initBiaya) : ''}" placeholder="0"></div>
+        <div class="form-group"><label>Bengkel / Samsat (Opsional)</label><input id="srv-bengkel" class="input" placeholder="Bengkel Resmi / Samsat" value="${esc(existing && existing.Bengkel && existing.Bengkel !== '-' ? existing.Bengkel : '')}"></div>
       </div>
-      <div class="form-group"><label>Catatan (Opsional)</label><input id="srv-catatan" class="input" placeholder="Misal: Riwayat pajak tahun lalu, ganti kampas rem..."></div>
+      <div class="form-group"><label>Catatan (Opsional)</label><input id="srv-catatan" class="input" placeholder="Misal: Riwayat pajak tahun lalu, ganti kampas rem..." value="${esc(existing ? (existing.Catatan || '') : '')}"></div>
       <div class="form-row">
-        <div class="form-group"><label>Jadwal Berikutnya (Opsional)</label><input id="srv-next-tgl" type="date" class="input"></div>
-        <div class="form-group"><label>Target Odometer Berikutnya (KM)</label><input id="srv-next-km" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="Opsional"></div>
+        <div class="form-group"><label>Jadwal Berikutnya (Opsional)</label><input id="srv-next-tgl" type="date" class="input" value="${esc(initNextTgl)}"></div>
+        <div class="form-group"><label>Target Odometer Berikutnya (KM)</label><input id="srv-next-km" type="text" inputmode="numeric" data-rupiah="1" class="input tnum" placeholder="Opsional" value="${initNextKm ? fmtRibuan(initNextKm) : ''}"></div>
       </div>
     `, `
+      ${existing ? `<button type="button" class="btn btn-danger" style="margin-right:auto;" onclick="App.closeModal();App.hapusServis('${esc(existing.ID)}', '${esc(targetKndId)}', ${!!reopenPopup})">🗑 Hapus</button>` : ''}
       <button type="button" class="btn" onclick="App.closeModal()">Batal</button>
-      <button type="button" class="btn btn-primary" onclick="App.submitServis()">Simpan Riwayat</button>
+      <button type="button" class="btn btn-primary" onclick="App.submitServis('${existing ? esc(existing.ID) : ''}', ${!!reopenPopup})">${existing ? 'Simpan Perubahan' : 'Simpan Riwayat'}</button>
     `);
   }
 
-  async function submitServis() {
+  async function submitServis(existingId, reopenPopup) {
     const KendaraanID = $('srv-knd').value;
     const Jenis = $('srv-jenis').value.trim();
     if (!KendaraanID || !Jenis) { toast('Pilih armada dan isi jenis servis/pajak.', 'warning'); return; }
     const Tanggal = ($('srv-tgl') && $('srv-tgl').value) || todayStr();
+    const oldRec = existingId ? (Store.data.catatanServis || []).find(s => s.ID === existingId) : null;
     const row = {
-      ID: 'SRV-' + Date.now(), KendaraanID, Tanggal, Jenis,
+      ID: existingId || ('SRV-' + Date.now()), KendaraanID, Tanggal, Jenis,
       Odometer: toNum($('srv-odo').value), Biaya: toNum($('srv-biaya').value),
       Bengkel: $('srv-bengkel').value.trim(),
       Catatan: ($('srv-catatan') && $('srv-catatan').value.trim()) || '',
       BerikutTanggal: $('srv-next-tgl').value, BerikutKm: toNum($('srv-next-km').value),
-      Pencatat: Store.session.user.Nama
+      Pencatat: (oldRec && oldRec.Pencatat) || Store.session.user.Nama
     };
     closeModal();
+    const isNewNextDate = row.BerikutTanggal && (!oldRec || String(oldRec.BerikutTanggal || '').slice(0, 10) !== row.BerikutTanggal);
     await Store.enqueueOrSend('servis.simpan', row, (snap) => {
-      snap.catatanServis.push(row);
+      snap.catatanServis = snap.catatanServis || [];
+      const idx = snap.catatanServis.findIndex(s => s.ID === row.ID);
+      if (idx > -1) snap.catatanServis[idx] = row;
+      else snap.catatanServis.push(row);
       const k = (snap.kendaraan || []).find(x => x.ID === KendaraanID);
       if (k && row.Odometer > toNum(k.Odometer)) k.Odometer = row.Odometer;
-      if (row.BerikutTanggal) {
+      if (isNewNextDate) {
         const jLow = Jenis.toLowerCase();
         const jenisPng = (jLow.indexOf('pajak') > -1 || jLow.indexOf('stnk') > -1) ? 'Pajak STNK' : (jLow.indexOf('kir') > -1 ? 'Uji KIR' : 'Servis');
         snap.jadwalPengingat = snap.jadwalPengingat || [];
@@ -6162,8 +6195,9 @@
         });
       }
     });
-    toast('Riwayat servis / pajak berhasil dicatat!', 'success');
+    toast(existingId ? 'Riwayat servis / pajak berhasil diperbarui!' : 'Riwayat servis / pajak berhasil dicatat!', 'success');
     renderCurrentView();
+    if (reopenPopup && KendaraanID) openRiwayatServisPopup(KendaraanID);
   }
 
   function openPengingatModal(kndId, pengingatId) {
@@ -7844,7 +7878,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.6').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.7').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
