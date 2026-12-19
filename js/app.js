@@ -2568,8 +2568,6 @@
     if (isAdmin()) {
       (d.karyawan || []).filter(k => k.Aktif !== 'Tidak').forEach(k => pushEmp(k.Nama, k.Role));
       (d.karyawan || []).filter(k => k.Aktif === 'Tidak').forEach(k => pushEmp(k.Nama, k.Role + ' (Nonaktif)'));
-      (d.gaji || []).forEach(g => pushEmp(g.Karyawan, 'Karyawan'));
-      (d.absensi || []).filter(a => String(a.Tanggal || '').slice(0, 7) === ym).forEach(a => pushEmp(a.Karyawan, 'Karyawan'));
       if (!empList.length) pushEmp(u.Nama, u.Role);
     } else {
       pushEmp(u.Nama, u.Role);
@@ -3118,39 +3116,64 @@
           </div>
         </div>
 
-        ${!isDemoAccount() && isAdmin() ? `
-          <div class="card" style="margin-bottom:16px;">
-            <div class="card-head">
-              <div>
-                <h3>🧪 Kontrol Akun &amp; Database Demo (Batas 1×24 Jam)</h3>
-                <p>Spreadsheet Demo terpisah 100% dari database asli. Akun Demo diblokir dari API rahasia, Fonnte, Google OAuth, Backup &amp; Migrasi.</p>
+        ${!isDemoAccount() && isAdmin() ? (() => {
+          const isOpen = (exp) => {
+            if (exp === 'LOCKED' || exp === '0') return false;
+            if (!exp) return true;
+            const n = Number(exp);
+            return !isNaN(n) && n > Date.now();
+          };
+          const demoReady = s.demo_configured === '1' && (isOpen(s.demo_admin_exp) || isOpen(s.demo_umum_exp));
+          const demoVisible = String(s.demo_login_tampil) !== '0';
+          const badgeCls = !demoReady ? 'badge-danger' : (demoVisible ? 'badge-success' : 'badge-warning');
+          const badgeTxt = !demoReady
+            ? (s.demo_configured !== '1' ? 'Tidak Siap (DB Belum Disiapkan)' : 'Tidak Siap (Terkunci / Habis)')
+            : (demoVisible ? 'Siap & Tampil di Login' : 'Siap (Disembunyikan di Login)');
+          return `
+            <div class="card" style="margin-bottom:16px;">
+              <div class="card-head">
+                <div>
+                  <h3>🧪 Kontrol Akun &amp; Database Demo (Batas 1×24 Jam)</h3>
+                  <p>Spreadsheet Demo terpisah 100% dari database asli. Akun Demo diblokir dari API rahasia, Fonnte, Google OAuth, Backup &amp; Migrasi.</p>
+                </div>
+                <span class="badge ${badgeCls}">${badgeTxt}</span>
               </div>
-              <span class="badge ${s.demo_configured === '1' ? 'badge-success' : 'badge-warning'}">${s.demo_configured === '1' ? 'DB Demo Siap' : 'Belum Disiapkan'}</span>
-            </div>
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-bottom:12px;">
-              <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
-                <div class="fw-700">Admin Demo (Role Admin)</div>
-                <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_admin_email || 'admindemo@kianjaya.co.id')} • PIN: <b>123456</b></div>
-                <div class="text-muted">${esc(fmtDemoRemaining(s.demo_admin_exp))}</div>
-              </div>
-              <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
-                <div class="fw-700">Demo Umum (Role Kasir)</div>
-                <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_umum_email || 'demoumum@kianjaya.co.id')} • PIN: <b>123456</b></div>
-                <div class="text-muted">${esc(fmtDemoRemaining(s.demo_umum_exp))}</div>
-              </div>
-            </div>
+              <label class="switch-row" style="margin-bottom:12px;">
+                <div>
+                  <div class="fw-600" style="font-size:13.5px;">👁 Tampilkan Akses Demo di Halaman Login</div>
+                  <small class="text-muted">Matikan sakelar ini untuk menyembunyikan tombol Admin Demo &amp; Demo Umum dari layar Login.</small>
+                </div>
+                <span class="toggle-switch">
+                  <input type="checkbox" ${demoVisible ? 'checked' : ''} onchange="App.toggleDemoLoginVisible(this.checked)">
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
 
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              ${s.demo_configured !== '1' ? `<button type="button" class="btn btn-primary" onclick="App.kontrolDemo('setup')">🧪 Siapkan Database Demo</button>` : ''}
-              <button type="button" class="btn btn-primary" onclick="App.kontrolDemo('perpanjang')">⏱ Perpanjang 1×24 Jam</button>
-              <button type="button" class="btn" onclick="App.kontrolDemo('reset_akun')">🔑 Reset Akun Demo</button>
-              ${s.demo_configured === '1' ? `<button type="button" class="btn" onclick="App.kontrolDemo('reset_data')">♻ Reset Isi DB Demo</button>` : ''}
-              <button type="button" class="btn btn-danger" onclick="App.kontrolDemo('kunci')">🔒 Kunci Akses Demo</button>
-              ${s.demo_spreadsheet_url ? `<a class="btn btn-success" href="${esc(s.demo_spreadsheet_url)}" target="_blank" rel="noopener">📊 Buka Spreadsheet Demo ↗</a>` : ''}
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-bottom:12px;">
+                <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
+                  <div class="fw-700">Admin Demo (Role Admin)</div>
+                  <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_admin_email || 'admin@demo.pos')} • PIN: <b>123456</b></div>
+                  <div class="text-muted">${esc(fmtDemoRemaining(s.demo_admin_exp))}</div>
+                </div>
+                <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);font-size:12.5px;">
+                  <div class="fw-700">Demo Umum (Role Kasir)</div>
+                  <div style="font-family:var(--font-mono);margin:2px 0;">${esc(s.demo_umum_email || 'kasir@demo.pos')} • PIN: <b>123456</b></div>
+                  <div class="text-muted">${esc(fmtDemoRemaining(s.demo_umum_exp))}</div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${s.demo_configured !== '1' ? `<button type="button" class="btn btn-primary" onclick="App.kontrolDemo('setup')">🧪 Siapkan Database Demo</button>` : ''}
+                <button type="button" class="btn btn-primary" onclick="App.kontrolDemo('perpanjang')">⏱ Perpanjang 1×24 Jam</button>
+                <button type="button" class="btn" onclick="App.kontrolDemo('reset_akun')">🔑 Reset Akun Demo</button>
+                ${s.demo_configured === '1' ? `<button type="button" class="btn" onclick="App.kontrolDemo('reset_data')">♻ Reset Isi DB Demo</button>` : ''}
+                <button type="button" class="btn btn-danger" onclick="App.kontrolDemo('kunci')">🔒 Kunci Akses Demo</button>
+                ${s.demo_spreadsheet_url ? `<a class="btn btn-success" href="${esc(s.demo_spreadsheet_url)}" target="_blank" rel="noopener">📊 Buka Spreadsheet Demo ↗</a>` : ''}
+              </div>
             </div>
-          </div>
-        ` : ''}
+          `;
+        })() : ''}
 
         <div class="card" style="padding:0;overflow:hidden;">
           <div style="padding:14px 18px;border-bottom:1px solid var(--border-subtle);"><h3 style="font-size:16px;">Log Aktivitas Terbaru</h3></div>
@@ -7161,12 +7184,34 @@
     }
   }
 
+  function applyDemoLoginBox(cfg) {
+    const box = $('demo-quick-login');
+    const pill = $('demo-login-status-pill');
+    const bAdm = $('btn-demo-admin');
+    const bUmu = $('btn-demo-umum');
+    if (!box) return;
+    const visible = !!(cfg && cfg.demoLoginVisible);
+    const ready = !!(cfg && cfg.demoReady);
+    box.hidden = !visible;
+    if (pill) {
+      pill.className = 'badge ' + (ready ? 'badge-success' : 'badge-danger');
+      pill.textContent = ready ? 'Siap' : 'Tidak Siap';
+    }
+    if (bAdm) bAdm.disabled = !ready;
+    if (bUmu) bUmu.disabled = !ready;
+  }
+
   async function initGoogleSignIn() {
     const wrap = $('google-signin-wrap');
     const btnBox = $('google-signin-btn');
-    if (!wrap || !btnBox || Store.isDemoMode) return;
+
+    if (Store.isDemoMode) {
+      applyDemoLoginBox({ demoLoginVisible: true, demoReady: true });
+      return;
+    }
 
     const mountBtn = async (cid) => {
+      if (!wrap || !btnBox) return;
       if (!cid) { wrap.hidden = true; return; }
       wrap.hidden = false;
       try {
@@ -7192,17 +7237,29 @@
     try { cachedCid = localStorage.getItem('tb_kasirku_google_cid') || ''; } catch (e) {}
     if (cachedCid) mountBtn(cachedCid);
 
+    try {
+      const cachedDemo = JSON.parse(localStorage.getItem('tb_kasirku_demo_login_cfg') || 'null');
+      if (cachedDemo) applyDemoLoginBox(cachedDemo);
+    } catch (e) {}
+
     if (Store.isOnline) {
       try {
         const res = await Store.callServer('auth.config', {});
-        const srvCid = (res && res.data && res.data.googleClientId) ? String(res.data.googleClientId).trim() : '';
+        const d = (res && res.data) || {};
+        const srvCid = d.googleClientId ? String(d.googleClientId).trim() : '';
         try {
           if (srvCid) localStorage.setItem('tb_kasirku_google_cid', srvCid);
           else localStorage.removeItem('tb_kasirku_google_cid');
         } catch (e) {}
-        if (srvCid !== cachedCid || (srvCid && !btnBox.innerHTML)) {
+        if (srvCid !== cachedCid || (srvCid && btnBox && !btnBox.innerHTML)) {
           await mountBtn(srvCid);
         }
+        const demoCfg = {
+          demoLoginVisible: d.demoLoginVisible !== false,
+          demoReady: !!d.demoReady
+        };
+        try { localStorage.setItem('tb_kasirku_demo_login_cfg', JSON.stringify(demoCfg)); } catch (e) {}
+        applyDemoLoginBox(demoCfg);
       } catch (e) {}
     }
   }
@@ -7355,6 +7412,25 @@
       if (bAdm) { bAdm.disabled = false; bAdm.textContent = '🧪 Admin Demo'; }
       if (bUmu) { bUmu.disabled = false; bUmu.textContent = '🛒 Demo Umum'; }
       if (activeBtn && origTxt) activeBtn.textContent = origTxt;
+    }
+  }
+
+  async function toggleDemoLoginVisible(checked) {
+    const val = checked ? '1' : '0';
+    if (Store.data && Store.data.pengaturan) {
+      Store.data.pengaturan.demo_login_tampil = val;
+      Store.saveSnapshot();
+    }
+    try {
+      const prev = JSON.parse(localStorage.getItem('tb_kasirku_demo_login_cfg') || '{}');
+      localStorage.setItem('tb_kasirku_demo_login_cfg', JSON.stringify(Object.assign({}, prev, { demoLoginVisible: !!checked })));
+    } catch (e) {}
+    renderCurrentView();
+    const res = await Store.callServer('demo.kontrol', { mode: 'toggle_tampil', tampil: !!checked });
+    if (res && (res.ok || res.success)) {
+      toast(res.pesan || (checked ? 'Tombol Demo ditampilkan di Login.' : 'Tombol Demo disembunyikan dari Login.'), 'success');
+    } else {
+      toast((res && res.pesan) || 'Gagal mengubah tampilan Demo di Login.', 'danger');
     }
   }
 
@@ -7708,7 +7784,7 @@
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js?v=2.9.3').then(reg => {
+      navigator.serviceWorker.register('./sw.js?v=2.9.4').then(reg => {
         try { reg.update(); } catch (e) {}
       }).catch(() => {});
     }
@@ -7991,7 +8067,7 @@
     saveSettingsForm, savePengingatForm, togglePengingatChannel, saveAksesForm, kelolaOpsi, renameOpsi, hapusOpsi,
     simpanTokenFonnte, hapusTokenFonnte, tesKirimFonnte, simpanGoogleClientId, hapusGoogleClientId,
     openKaryawanModal, submitKaryawan, hapusKaryawan, bukaSpreadsheet, jalankanMigrasi,
-    ubahModeBackup, cadangkanSekarang, kontrolDemo, loginDemoCepat, openGantiPinModal, submitGantiPin,
+    ubahModeBackup, cadangkanSekarang, kontrolDemo, toggleDemoLoginVisible, loginDemoCepat, openGantiPinModal, submitGantiPin,
     syncCrm, toggleCrmOptOut, openBlastWaModal, submitBlastWa,
     forceSync, loadAllHistory, logout
   };

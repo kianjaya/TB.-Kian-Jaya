@@ -624,7 +624,7 @@
       const today = now.slice(0, 10);
 
       if (aksi === 'auth.config') {
-        return { ok: true, success: true, data: { googleClientId: '', googleEnabled: false } };
+        return { ok: true, success: true, data: { googleClientId: '', googleEnabled: false, demoConfigured: true, demoLoginVisible: true, demoReady: true } };
       }
 
       if (aksi === 'auth.demoMasuk') {
@@ -633,7 +633,7 @@
         const u = {
           ID: isAdm ? 'DM-KRY-001' : 'DM-KRY-002',
           Nama: isAdm ? 'Admin Demo' : 'Demo Umum (Kasir)',
-          Email: isAdm ? 'admindemo@kianjaya.co.id' : 'demoumum@kianjaya.co.id',
+          Email: isAdm ? 'admin@demo.pos' : 'kasir@demo.pos',
           Role: isAdm ? 'Admin' : 'Kasir',
           isAdmin: isAdm,
           demo: true,

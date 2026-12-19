@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap">
-  <link rel="stylesheet" href="./css/style.css?v=2.9.3">
+  <link rel="stylesheet" href="./css/style.css?v=2.9.4">
 </head>
 <body>
   <!-- Boot Watchdog Overlay (PRD 5.14: Tampil tombol darurat bila macet > 20 detik) -->
@@ -70,8 +70,11 @@
         <div id="google-signin-btn" style="display:flex;justify-content:center;min-height:42px;"></div>
       </div>
 
-      <div id="demo-quick-login" class="google-signin-wrap">
-        <div class="login-divider"><span>akses demo (database terpisah • 1×24 jam)</span></div>
+      <div id="demo-quick-login" class="google-signin-wrap" hidden>
+        <div class="login-divider">
+          <span>akses demo (1×24 jam)</span>
+          <span id="demo-login-status-pill" class="badge badge-success" style="font-size:10.5px;padding:1px 7px;">Siap</span>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <button type="button" id="btn-demo-admin" class="btn btn-sm" onclick="App.loginDemoCepat('admin')">🧪 Admin Demo</button>
           <button type="button" id="btn-demo-umum" class="btn btn-sm" onclick="App.loginDemoCepat('umum')">🛒 Demo Umum</button>
@@ -195,10 +198,10 @@
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="./js/config.js?v=2.9.3"></script>
-  <script src="./js/qr-hmac.js?v=2.9.3"></script>
-  <script src="./js/struk-printer.js?v=2.9.3"></script>
-  <script src="./js/api-store.js?v=2.9.3"></script>
-  <script src="./js/app.js?v=2.9.3"></script>
+  <script src="./js/config.js?v=2.9.4"></script>
+  <script src="./js/qr-hmac.js?v=2.9.4"></script>
+  <script src="./js/struk-printer.js?v=2.9.4"></script>
+  <script src="./js/api-store.js?v=2.9.4"></script>
+  <script src="./js/app.js?v=2.9.4"></script>
 </body>
 </html>
